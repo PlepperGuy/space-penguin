@@ -19,3 +19,6 @@ toml = "0.8"
 clap = { version = "4", features = ["derive"] }
 hidapi = "2"
 eframe = "0.29"
+ureq = { version = "2", features = ["json"] }
+flate2 = "1"
+tar = "0.4"

@@ -6,8 +6,9 @@ license.workspace = true
 description = "Core profile schema, binary codec, and wired USB transport for Flydigi Vader 4 Pro"
 
 [features]
-default = ["usb"]
+default = ["usb", "update"]
 usb = ["dep:hidapi", "dep:rusb"]
+update = ["dep:ureq", "dep:flate2", "dep:tar"]
 
 [dependencies]
 thiserror.workspace = true
@@ -15,6 +16,9 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 hidapi = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rusb = { version = "0.9", optional = true }

@@ -33,6 +33,9 @@ pub enum Error {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("Update error: {0}")]
+    Update(String),
+
     #[error("Not yet implemented: {0}")]
     NotImplemented(&'static str),
 }

@@ -123,6 +123,16 @@ enum Commands {
         #[arg(long)]
         rebounce: Option<bool>,
     },
+
+    /// Check GitHub Releases for a newer version of vader4ctl / vader4-gui
+    CheckUpdate,
+
+    /// Download and install the latest release from GitHub
+    Update {
+        /// Reinstall even if already on the latest version
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn parse_slot(s: &str) -> std::result::Result<Slot, String> {
@@ -390,6 +400,43 @@ fn run(cli: Cli) -> Result<()> {
                 gs.stick_rebounce_algorithm,
                 gs.round_type
             );
+            Ok(())
+        }
+        Commands::CheckUpdate => {
+            let release = vader4_core::update::check_latest_release()?;
+            let current = vader4_core::update::CURRENT_VERSION;
+            if release.is_newer {
+                println!(
+                    "Update available: v{} -> {} ({})",
+                    current, release.tag_name, release.html_url
+                );
+                if !release.body.trim().is_empty() {
+                    println!("\n{}", release.body.trim());
+                }
+            } else {
+                println!(
+                    "vader4ctl is up to date (v{}, latest on GitHub: {})",
+                    current, release.tag_name
+                );
+            }
+            Ok(())
+        }
+        Commands::Update { force } => {
+            let release = vader4_core::update::check_latest_release()?;
+            let current = vader4_core::update::CURRENT_VERSION;
+            if !release.is_newer && !force {
+                println!(
+                    "Already on latest version (v{}, latest: {}). Pass --force to reinstall.",
+                    current, release.tag_name
+                );
+                return Ok(());
+            }
+            println!("Downloading {} from {}...", release.tag_name, release.html_url);
+            let outcome = vader4_core::update::self_update(&release)?;
+            println!("Successfully updated to v{}:", outcome.version);
+            for path in outcome.updated_binaries {
+                println!("  - {}", path.display());
+            }
             Ok(())
         }
     }
