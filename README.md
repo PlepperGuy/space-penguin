@@ -8,6 +8,23 @@ Unlike host-side remappers (`input-remapper`, Steam Input), `vader4ctl` reads an
 
 ![vader4-gui screenshot](docs/screenshot-gui.png)
 
+<details>
+<summary>More GUI Screenshots (Buttons, Sticks, Triggers, Macros, Gyro, Lighting)</summary>
+
+| Button Mapping | Thumbsticks |
+| --- | --- |
+| ![Button Mapping](docs/screenshots/buttons.png) | ![Thumbsticks](docs/screenshots/sticks.png) |
+
+| Triggers | Macros |
+| --- | --- |
+| ![Triggers](docs/screenshots/triggers.png) | ![Macros](docs/screenshots/macros.png) |
+
+| Gyroscope | Lighting & Rumble |
+| --- | --- |
+| ![Gyroscope](docs/screenshots/gyro.png) | ![Lighting & Rumble](docs/screenshots/lighting.png) |
+
+</details>
+
 ## Features
 
 - **Button Remapping:** A/B/X/Y, LB/RB/LT/RT, LS/RS, D-Pad, Start/Select/Home, **C/Z**, and **M1–M4** paddles -> gamepad buttons, disabled/host-emulation stubs, onboard macros, and turbo (hold/click).
