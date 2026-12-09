@@ -3,20 +3,20 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use vader4_core::model::{ButtonAction, LiveTriggerEffect, PhysicalButton, Profile, TriggerSide};
-use vader4_core::profile::{diff_profiles, load_from_path, save_to_path};
-use vader4_core::protocol::codec::{ProfileCodec, Vader4Codec};
-use vader4_core::protocol::screen_image as screen;
-use vader4_core::protocol::RawFlashBlob;
-use vader4_core::transport::usb::WiredUsbTransport;
-use vader4_core::transport::ControllerTransport;
-use vader4_core::{Error, Result, Slot};
+use space_penguin_core::model::{ButtonAction, LiveTriggerEffect, PhysicalButton, Profile, TriggerSide};
+use space_penguin_core::profile::{diff_profiles, load_from_path, save_to_path};
+use space_penguin_core::protocol::codec::{ProfileCodec, Vader4Codec};
+use space_penguin_core::protocol::screen_image as screen;
+use space_penguin_core::protocol::RawFlashBlob;
+use space_penguin_core::transport::usb::WiredUsbTransport;
+use space_penguin_core::transport::ControllerTransport;
+use space_penguin_core::{Error, Result, Slot};
 
 #[derive(Parser)]
 #[command(
-    name = "vader4ctl",
+    name = "spacepenguin",
     version,
-    about = "Configure Flydigi Vader 4 Pro & Apex 4 onboard memory over wired USB or 2.4 GHz dongle"
+    about = "Space Penguin — Unofficial Linux onboard configurator for Flydigi controllers"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -114,10 +114,10 @@ enum Commands {
     },
 
     /// Apply a force-trigger effect live (Apex 4). Nothing is saved to a profile slot:
-    /// switching profiles or `vader4ctl trigger reset` restores the stored trigger settings.
+    /// switching profiles or `spacepenguin trigger reset` restores the stored trigger settings.
     ///
     /// Values are the raw bytes Flydigi Space Station sends (0..=255).
-    /// Example: `vader4ctl trigger right race --stroke 40 --resistance 120`
+    /// Example: `spacepenguin trigger right race --stroke 40 --resistance 120`
     Trigger {
         #[command(subcommand)]
         action: TriggerAction,
@@ -155,7 +155,7 @@ enum Commands {
         rebounce: Option<bool>,
     },
 
-    /// Check GitHub Releases for a newer version of vader4ctl / vader4-gui
+    /// Check GitHub Releases for a newer version of spacepenguin / spacepenguin-gui
     CheckUpdate,
 
     /// Download and install the latest release from GitHub
@@ -478,7 +478,7 @@ fn run(cli: Cli) -> Result<()> {
                 save_to_path(&profile, &out_path)?;
                 println!("Saved decoded profile to {}", out_path.display());
             } else {
-                println!("{}", vader4_core::profile::to_toml_pretty(&profile)?);
+                println!("{}", space_penguin_core::profile::to_toml_pretty(&profile)?);
             }
             Ok(())
         }
@@ -530,7 +530,7 @@ fn run(cli: Cli) -> Result<()> {
                 {
                     existing.action = action;
                 } else {
-                    profile.buttons.mappings.push(vader4_core::model::ButtonMapping {
+                    profile.buttons.mappings.push(space_penguin_core::model::ButtonMapping {
                         physical,
                         action,
                         turbo: None,
@@ -583,7 +583,7 @@ fn run(cli: Cli) -> Result<()> {
                 save_to_path(&profile, &out_path)?;
                 println!("Saved decoded profile to {}", out_path.display());
             } else {
-                println!("{}", vader4_core::profile::to_toml_pretty(&profile)?);
+                println!("{}", space_penguin_core::profile::to_toml_pretty(&profile)?);
             }
             Ok(())
         }
@@ -779,8 +779,8 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Commands::CheckUpdate => {
-            let release = vader4_core::update::check_latest_release()?;
-            let current = vader4_core::update::CURRENT_VERSION;
+            let release = space_penguin_core::update::check_latest_release()?;
+            let current = space_penguin_core::update::CURRENT_VERSION;
             if release.is_newer {
                 println!(
                     "Update available: v{} -> {} ({})",
@@ -791,15 +791,15 @@ fn run(cli: Cli) -> Result<()> {
                 }
             } else {
                 println!(
-                    "vader4ctl is up to date (v{}, latest on GitHub: {})",
+                    "spacepenguin is up to date (v{}, latest on GitHub: {})",
                     current, release.tag_name
                 );
             }
             Ok(())
         }
         Commands::Update { force } => {
-            let release = vader4_core::update::check_latest_release()?;
-            let current = vader4_core::update::CURRENT_VERSION;
+            let release = space_penguin_core::update::check_latest_release()?;
+            let current = space_penguin_core::update::CURRENT_VERSION;
             if !release.is_newer && !force {
                 println!(
                     "Already on latest version (v{}, latest: {}). Pass --force to reinstall.",
@@ -808,7 +808,7 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             println!("Downloading {} from {}...", release.tag_name, release.html_url);
-            let outcome = vader4_core::update::self_update(&release)?;
+            let outcome = space_penguin_core::update::self_update(&release)?;
             println!("Successfully updated to v{}:", outcome.version);
             for path in outcome.updated_binaries {
                 println!("  - {}", path.display());

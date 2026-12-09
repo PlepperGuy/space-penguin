@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/vader4-core",
-    "crates/vader4-cli",
-    "crates/vader4-gui",
+    "crates/space-penguin-core",
+    "crates/space-penguin-cli",
+    "crates/space-penguin-gui",
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 

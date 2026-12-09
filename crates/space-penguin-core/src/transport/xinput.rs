@@ -17,9 +17,11 @@ const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const QUERY_TIMEOUT: Duration = Duration::from_millis(1200);
 const QUERY_ATTEMPTS: usize = 3;
 
-/// Opt-in timing trace for transport debugging (`VADER4_TRACE=1`).
+/// Opt-in timing trace for transport debugging (`SPACE_PENGUIN_TRACE=1` or `VADER4_TRACE=1`).
 fn trace(msg: impl FnOnce() -> String) {
-    if std::env::var_os("VADER4_TRACE").is_some() {
+    if std::env::var_os("SPACE_PENGUIN_TRACE").is_some()
+        || std::env::var_os("VADER4_TRACE").is_some()
+    {
         eprintln!("[trace {:?}] {}", std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() % 100_000)
@@ -542,7 +544,7 @@ impl<P: XInputPipe> ControllerTransport for XInputSession<P> {
                     Error::Transport(format!(
                         "writing {slot} over the wireless dongle failed, so the slot may be \
                          incomplete ({e}). Write it again (`apply` saved a backup first; \
-                         `vader4ctl restore <backup> --slot {}`), ideally over the USB cable.",
+                         `spacepenguin restore <backup> --slot {}`), ideally over the USB cable.",
                         slot.as_u8()
                     ))
                 })

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
-use vader4_core::model::{
+use space_penguin_core::model::{
     ButtonAction, ButtonMapping, CircularityMode, ControllerCapabilities, CurvePoint,
     ForceFeedback, LedMode, LightingConfig, PhysicalButton, StickConfig, TriggerConfig,
 };

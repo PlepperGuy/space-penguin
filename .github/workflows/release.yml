@@ -47,25 +47,25 @@ jobs:
         run: cargo test --workspace
 
       - name: Build release binaries
-        run: cargo build --release -p vader4-cli -p vader4-gui
+        run: cargo build --release -p space-penguin-cli -p space-penguin-gui
 
       - name: Strip binaries
-        run: strip target/release/vader4ctl target/release/vader4-gui
+        run: strip target/release/spacepenguin target/release/spacepenguin-gui
 
       - name: Package tarball (.tar.gz)
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           mkdir -p dist
-          STAGE="stage/vader4ctl-v${VERSION}-x86_64-linux"
+          STAGE="stage/space-penguin-v${VERSION}-x86_64-linux"
           mkdir -p "$STAGE"
-          install -m755 target/release/vader4ctl "$STAGE/vader4ctl"
-          install -m755 target/release/vader4-gui "$STAGE/vader4-gui"
-          install -m644 udev/99-flydigi-vader4.rules "$STAGE/99-flydigi-vader4.rules"
-          install -m644 packaging/vader4-gui.desktop "$STAGE/vader4-gui.desktop"
-          install -m644 packaging/vader4-gui.svg "$STAGE/vader4-gui.svg"
+          install -m755 target/release/spacepenguin "$STAGE/spacepenguin"
+          install -m755 target/release/spacepenguin-gui "$STAGE/spacepenguin-gui"
+          install -m644 udev/99-space-penguin.rules "$STAGE/99-space-penguin.rules"
+          install -m644 packaging/space-penguin.desktop "$STAGE/space-penguin.desktop"
+          install -m644 packaging/space-penguin.svg "$STAGE/space-penguin.svg"
           install -m644 README.md "$STAGE/README.md"
           install -m644 LICENSE "$STAGE/LICENSE"
-          tar -C stage -czf "dist/vader4ctl-v${VERSION}-x86_64-linux.tar.gz" "vader4ctl-v${VERSION}-x86_64-linux"
+          tar -C stage -czf "dist/space-penguin-v${VERSION}-x86_64-linux.tar.gz" "space-penguin-v${VERSION}-x86_64-linux"
 
       - name: Package Debian (.deb)
         run: |
@@ -73,17 +73,17 @@ jobs:
           DEB="deb-pkg"
           rm -rf "$DEB"
           mkdir -p "$DEB/DEBIAN"
-          install -Dm755 target/release/vader4ctl "$DEB/usr/bin/vader4ctl"
-          install -Dm755 target/release/vader4-gui "$DEB/usr/bin/vader4-gui"
-          install -Dm644 udev/99-flydigi-vader4.rules "$DEB/usr/lib/udev/rules.d/99-flydigi-vader4.rules"
-          install -Dm644 packaging/vader4-gui.desktop "$DEB/usr/share/applications/vader4-gui.desktop"
-          install -Dm644 packaging/vader4-gui.svg "$DEB/usr/share/icons/hicolor/scalable/apps/vader4-gui.svg"
-          install -Dm644 README.md "$DEB/usr/share/doc/vader4ctl/README.md"
-          install -Dm644 LICENSE "$DEB/usr/share/doc/vader4ctl/copyright"
+          install -Dm755 target/release/spacepenguin "$DEB/usr/bin/spacepenguin"
+          install -Dm755 target/release/spacepenguin-gui "$DEB/usr/bin/spacepenguin-gui"
+          install -Dm644 udev/99-space-penguin.rules "$DEB/usr/lib/udev/rules.d/99-space-penguin.rules"
+          install -Dm644 packaging/space-penguin.desktop "$DEB/usr/share/applications/space-penguin.desktop"
+          install -Dm644 packaging/space-penguin.svg "$DEB/usr/share/icons/hicolor/scalable/apps/space-penguin.svg"
+          install -Dm644 README.md "$DEB/usr/share/doc/space-penguin/README.md"
+          install -Dm644 LICENSE "$DEB/usr/share/doc/space-penguin/copyright"
 
           INSTALLED_KB="$(du -sk "$DEB/usr" | awk '{print $1}')"
           cat > "$DEB/DEBIAN/control" <<EOF
-          Package: vader4ctl
+          Package: space-penguin
           Version: ${VERSION}
           Section: utils
           Priority: optional
@@ -92,10 +92,11 @@ jobs:
           Depends: libc6 (>= 2.35), libusb-1.0-0, libudev1
           Recommends: libgl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0
           Maintainer: PlepperGuy <145991313+PlepperGuy@users.noreply.github.com>
-          Homepage: https://github.com/PlepperGuy/flydigi-vader4-linux
-          Description: Flydigi Vader 4 Pro wired USB onboard memory configurator (CLI + GUI)
-           Unofficial Linux-first tool (vader4ctl + vader4-gui) to read, diff, validate,
-           back up, and write all 4 onboard flash profiles on the Flydigi Vader 4 Pro.
+          Homepage: https://github.com/PlepperGuy/space-penguin
+          Description: Space Penguin — Unofficial Linux onboard configurator for Flydigi controllers (CLI + GUI)
+           Unofficial Linux-first tool (spacepenguin + spacepenguin-gui) to read, diff,
+           validate, back up, and write onboard flash profiles on Flydigi Vader 4 Pro
+           and Apex 4 controllers.
           EOF
 
           cat > "$DEB/DEBIAN/postinst" <<'EOF'
@@ -115,14 +116,14 @@ jobs:
           EOF
           chmod 0755 "$DEB/DEBIAN/postinst" "$DEB/DEBIAN/postrm"
 
-          dpkg-deb --root-owner-group --build "$DEB" "dist/vader4ctl_${VERSION}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$DEB" "dist/space-penguin_${VERSION}_amd64.deb"
 
       - name: Package RPM (.rpm)
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           rm -rf rpmbuild
           mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          rpmbuild -bb packaging/vader4ctl.spec \
+          rpmbuild -bb packaging/space-penguin.spec \
             --define "_topdir $PWD/rpmbuild" \
             --define "pkg_version ${VERSION}" \
             --define "src_dir $PWD"
@@ -133,11 +134,11 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           APPDIR="AppDir"
           rm -rf "$APPDIR"
-          install -Dm755 target/release/vader4-gui "$APPDIR/usr/bin/vader4-gui"
-          install -Dm755 target/release/vader4ctl "$APPDIR/usr/bin/vader4ctl"
-          install -Dm644 packaging/vader4-gui.desktop "$APPDIR/vader4-gui.desktop"
-          install -Dm644 packaging/vader4-gui.svg "$APPDIR/vader4-gui.svg"
-          ln -sf vader4-gui.svg "$APPDIR/.DirIcon"
+          install -Dm755 target/release/spacepenguin-gui "$APPDIR/usr/bin/spacepenguin-gui"
+          install -Dm755 target/release/spacepenguin "$APPDIR/usr/bin/spacepenguin"
+          install -Dm644 packaging/space-penguin.desktop "$APPDIR/space-penguin.desktop"
+          install -Dm644 packaging/space-penguin.svg "$APPDIR/space-penguin.svg"
+          ln -sf space-penguin.svg "$APPDIR/.DirIcon"
 
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh
@@ -145,28 +146,28 @@ jobs:
           export PATH="$HERE/usr/bin:$PATH"
           if [ "${1:-}" = "--cli" ]; then
             shift
-            exec "$HERE/usr/bin/vader4ctl" "$@"
+            exec "$HERE/usr/bin/spacepenguin" "$@"
           fi
-          exec "$HERE/usr/bin/vader4-gui" "$@"
+          exec "$HERE/usr/bin/spacepenguin-gui" "$@"
           EOF
           chmod 0755 "$APPDIR/AppRun"
 
           curl -fsSL -o appimagetool.AppImage \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod 0755 appimagetool.AppImage
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run "$APPDIR" "dist/vader4-gui-v${VERSION}-x86_64.AppImage"
-          chmod 0755 "dist/vader4-gui-v${VERSION}-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run "$APPDIR" "dist/space-penguin-v${VERSION}-x86_64.AppImage"
+          chmod 0755 "dist/space-penguin-v${VERSION}-x86_64.AppImage"
 
       - name: Generate checksums and verify artifacts
         run: |
           cd dist
           sha256sum * > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          dpkg-deb --info vader4ctl_*.deb
-          dpkg-deb --contents vader4ctl_*.deb
-          rpm -qip vader4ctl-*.rpm
-          rpm -qlp vader4ctl-*.rpm
-          tar -tzf vader4ctl-*.tar.gz
+          dpkg-deb --info space-penguin_*.deb
+          dpkg-deb --contents space-penguin_*.deb
+          rpm -qip space-penguin-*.rpm
+          rpm -qlp space-penguin-*.rpm
+          tar -tzf space-penguin-*.tar.gz
           ls -lh
 
       - name: Publish GitHub Release
@@ -177,18 +178,18 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           VERSION="${{ steps.ver.outputs.version }}"
           cat > release-notes.md <<EOF
-          Release **${TAG}** of **vader4ctl** (\`vader4ctl\` CLI + \`vader4-gui\` desktop app) for the **Flydigi Vader 4 Pro** over wired USB.
+          Release **${TAG}** of **Space Penguin** (\`spacepenguin\` CLI + \`spacepenguin-gui\` desktop app) — an unofficial Linux onboard configurator for **Flydigi Vader 4 Pro** and **Apex 4** controllers over wired USB and 2.4 GHz dongle.
 
-          > **Note:** This codebase was **100% written by an AI agent** (with human direction and live hardware testing on two controllers, FW \`6.9.5.9\`). Review before running and always keep slot backups before writing to onboard flash.
+          > **Note:** This codebase was **100% written by an AI agent** (with human direction and live hardware testing). Review before running and always keep slot backups before writing to onboard flash.
 
           ### Included Packages (\`x86_64\` Linux, built on Ubuntu 22.04 / \`glibc 2.35+\`)
-          - **Debian / Ubuntu / Mint (`.deb`):** \`sudo apt install ./vader4ctl_${VERSION}_amd64.deb\` *(installs binaries, desktop launcher, icon, and udev rules)*
-          - **Fedora / openSUSE (`.rpm`):** \`sudo dnf install ./vader4ctl-${VERSION}-1.x86_64.rpm\` *(installs binaries, desktop launcher, icon, and udev rules)*
-          - **Portable AppImage:** \`chmod +x vader4-gui-v${VERSION}-x86_64.AppImage && ./vader4-gui-v${VERSION}-x86_64.AppImage\` *(pass \`--cli\` to invoke \`vader4ctl\`; install \`99-flydigi-vader4.rules\` on the host for rootless USB access)*
-          - **Tarball:** \`vader4ctl-v${VERSION}-x86_64-linux.tar.gz\` + \`SHA256SUMS.txt\`
-          - **NixOS / Nix Flake:** \`nix profile add github:PlepperGuy/flydigi-vader4-linux/${TAG}\`
+          - **Debian / Ubuntu / Mint (`.deb`):** \`sudo apt install ./space-penguin_${VERSION}_amd64.deb\` *(installs binaries, desktop launcher, icon, and udev rules)*
+          - **Fedora / openSUSE (`.rpm`):** \`sudo dnf install ./space-penguin-${VERSION}-1.x86_64.rpm\` *(installs binaries, desktop launcher, icon, and udev rules)*
+          - **Portable AppImage:** \`chmod +x space-penguin-v${VERSION}-x86_64.AppImage && ./space-penguin-v${VERSION}-x86_64.AppImage\` *(pass \`--cli\` to invoke \`spacepenguin\`; install \`99-space-penguin.rules\` on the host for rootless USB access)*
+          - **Tarball:** \`space-penguin-v${VERSION}-x86_64-linux.tar.gz\` + \`SHA256SUMS.txt\`
+          - **NixOS / Nix Flake:** \`nix profile add github:PlepperGuy/space-penguin/${TAG}\`
           EOF
           gh release create "$TAG" dist/* \
             --repo "${{ github.repository }}" \
-            --title "${TAG} — Linux CLI & GUI Packages" \
+            --title "${TAG} — Space Penguin Linux CLI & GUI Packages" \
             --notes-file release-notes.md

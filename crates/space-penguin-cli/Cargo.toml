@@ -1,0 +1,14 @@
+[package]
+name = "space-penguin-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Space Penguin CLI for configuring Flydigi controller onboard memory on Linux"
+
+[[bin]]
+name = "spacepenguin"
+path = "src/main.rs"
+
+[dependencies]
+space-penguin-core = { path = "../space-penguin-core", features = ["images"] }
+clap.workspace = true

@@ -1,9 +1,9 @@
 [package]
-name = "vader4-core"
+name = "space-penguin-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core profile schema, binary codec, and wired USB transport for Flydigi Vader 4 Pro"
+description = "Core profile schema, binary codec, and USB/dongle transport for Space Penguin (Flydigi controllers)"
 
 [features]
 default = ["usb", "update"]

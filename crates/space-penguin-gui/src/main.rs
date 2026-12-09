@@ -8,19 +8,19 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
-use vader4_core::model::{
+use space_penguin_core::model::{
     ButtonAction, ButtonMapping, CircularityMode, ConnectionMode, ControllerCapabilities,
     ControllerModel, DeviceInfo, ForceFeedback, GyroActivation, GyroOutputMode, LedMode,
     LiveTriggerEffect, MacroDefinition, MacroStep, MacroTriggerMode, MouseButton, PhysicalButton,
     Profile, RgbColor, Slot, TriggerConfig, TriggerSide, TurboConfig, TurboMode,
 };
-use vader4_core::profile::{load_from_path, save_to_path};
-use vader4_core::protocol::codec::{MAX_MACRO_ACTIONS, ProfileCodec, Vader4Codec};
-use vader4_core::protocol::{
+use space_penguin_core::profile::{load_from_path, save_to_path};
+use space_penguin_core::protocol::codec::{MAX_MACRO_ACTIONS, ProfileCodec, Vader4Codec};
+use space_penguin_core::protocol::{
     APEX4_SLEEP_OPTIONS_MIN, Apex4Settings, GlobalSettings, RawFlashBlob,
 };
-use vader4_core::transport::{ControllerTransport, MockTransport};
-use vader4_core::update::{
+use space_penguin_core::transport::{ControllerTransport, MockTransport};
+use space_penguin_core::update::{
     CURRENT_VERSION, InstallKind, ReleaseInfo, check_latest_release, detect_install_kind,
     self_update,
 };
@@ -488,7 +488,7 @@ impl Vader4App {
                 }
                 UpdateMsg::Applied(Ok(version)) => {
                     self.set_status(
-                        format!("Updated to v{version}. Restart vader4-gui to use it."),
+                        format!("Updated to v{version}. Restart spacepenguin-gui to use it."),
                         false,
                     );
                     self.update_state = UpdateState::Updated(version);
@@ -542,7 +542,7 @@ impl eframe::App for Vader4App {
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        egui::RichText::new("Flydigi Configurator")
+                        egui::RichText::new("Space Penguin")
                             .size(18.0)
                             .strong()
                             .color(theme::TEXT_PRIMARY),
@@ -700,7 +700,7 @@ impl eframe::App for Vader4App {
                             .show(ui, |ui| {
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "Updated binaries to v{ver}! Please restart vader4-gui to launch the new version."
+                                        "Updated binaries to v{ver}! Please restart spacepenguin-gui to launch the new version."
                                     ))
                                     .color(theme::SUCCESS)
                                     .strong(),
@@ -968,7 +968,7 @@ impl Vader4App {
                 UpdateState::Available(info) => {
                     ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new(format!("vader4ctl {}", info.tag_name))
+                            egui::RichText::new(format!("Space Penguin {}", info.tag_name))
                                 .size(17.0)
                                 .strong(),
                         );
@@ -1028,7 +1028,7 @@ impl Vader4App {
                             ui.colored_label(
                                 theme::WARNING,
                                 format!(
-                                    "{} is read-only. Run `sudo vader4ctl update` in terminal, or download from GitHub.",
+                                    "{} is read-only. Run `sudo spacepenguin update` in terminal, or download from GitHub.",
                                     dir.display()
                                 ),
                             );
@@ -1045,7 +1045,7 @@ impl Vader4App {
                 UpdateState::Updated(ver) => {
                     ui.colored_label(
                         theme::SUCCESS,
-                        format!("Successfully updated to v{ver}! Restart vader4-gui to apply."),
+                        format!("Successfully updated to v{ver}! Restart spacepenguin-gui to apply."),
                     );
                 }
                 UpdateState::Error(err) => {
@@ -1970,7 +1970,7 @@ impl Vader4App {
         let supported_buttons = self.caps.supported_buttons();
         let show_curve = self.caps.has_gyro_curve;
 
-        let draw_settings = |ui: &mut egui::Ui, gyro: &mut vader4_core::model::GyroConfig| {
+        let draw_settings = |ui: &mut egui::Ui, gyro: &mut space_penguin_core::model::GyroConfig| {
             theme::card_frame().show(ui, |ui| {
                 ui.label(egui::RichText::new("Output & Activation").size(14.5).strong());
                 ui.add_space(6.0);
@@ -2076,7 +2076,7 @@ impl Vader4App {
         let show_rgb = self.caps.has_rgb_lighting;
         let show_trig_rumble = self.caps.has_trigger_rumble;
 
-        let draw_rumble = |ui: &mut egui::Ui, rumble: &mut vader4_core::model::RumbleConfig| {
+        let draw_rumble = |ui: &mut egui::Ui, rumble: &mut space_penguin_core::model::RumbleConfig| {
             theme::card_frame().show(ui, |ui| {
                 ui.label(egui::RichText::new("Rumble Motors").size(14.5).strong());
                 ui.add_space(6.0);
@@ -2461,7 +2461,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Flydigi Configurator",
+        "Space Penguin — Configurator for Flydigi Controllers",
         options,
         Box::new(|cc| Ok(Box::new(Vader4App::new(cc)))),
     )

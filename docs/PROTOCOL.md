@@ -198,7 +198,7 @@ Response contains **10 bytes** starting at offset `17` (XInput) or `5` (DInput):
 
 ### 3.4 DO NOT IMPLEMENT — Firmware / Bootloader / Factory Opcodes
 
-> **SAFETY INVARIANT:** The following opcodes enter MCU bootloader/OTA modes, overwrite hardware PIDs/IPs, or trigger firmware flashing. **Never implement or emit these in `vader4ctl`:**
+> **SAFETY INVARIANT:** The following opcodes enter MCU bootloader/OTA modes, overwrite hardware PIDs/IPs, or trigger firmware flashing. **Never implement or emit these in `spacepenguin`:**
 
 | Opcode Pattern | Function in Vendor Software | Risk |
 |---|---|---|
@@ -337,9 +337,9 @@ Transferred separately from the 830/840-byte config blob across **`50` chunks ×
 
 Live wired XInput (`0x045E:0x028E`) reads across all 4 slots (`840`B config + `500`B LED each) and live Linux `libusb` read/write/flash-commit round-trips (including onboard macro write/read-back on `FW 6.9.5.9`) verified the following protocol details directly on hardware:
 
-1. **Version Byte Order (`0..2`) — VERIFIED:** Hardware stores `[1, 3]` across all 4 slots (`data[1] + "." + data[0]` -> `"3.1"`). Note that `GetConfigVersionList("3.1")` would swap `[3, 1]` on raw serialize, so `vader4-core` always writes `[1, 3]`.
-2. **Macro Step Time Unit (`4B` entries in `230..768`) — VERIFIED ON LIVE ROUND-TRIP:** Onboard macros written at `10 ms` tick resolution (`50 ms` wait step encoded cleanly and read back identically via `vader4ctl dump` and `validate`).
-3. **`MotionCurve` Tail (`830..836`) — VERIFIED PRESENT:** Live hardware returns valid `0..=127` curve data at `[830..836]` (`[0, 63, 63, 127, 127, 127]`, `0xFF`-padded `836..840`), all within `84` ten-byte packages (`840` bytes). Both `vader4-core` transports transmit `84` chunks (`840`B) when encoding/writing full profiles.
+1. **Version Byte Order (`0..2`) — VERIFIED:** Hardware stores `[1, 3]` across all 4 slots (`data[1] + "." + data[0]` -> `"3.1"`). Note that `GetConfigVersionList("3.1")` would swap `[3, 1]` on raw serialize, so `space-penguin-core` always writes `[1, 3]`.
+2. **Macro Step Time Unit (`4B` entries in `230..768`) — VERIFIED ON LIVE ROUND-TRIP:** Onboard macros written at `10 ms` tick resolution (`50 ms` wait step encoded cleanly and read back identically via `spacepenguin dump` and `validate`).
+3. **`MotionCurve` Tail (`830..836`) — VERIFIED PRESENT:** Live hardware returns valid `0..=127` curve data at `[830..836]` (`[0, 63, 63, 127, 127, 127]`, `0xFF`-padded `836..840`), all within `84` ten-byte packages (`840` bytes). Both `space-penguin-core` transports transmit `84` chunks (`840`B) when encoding/writing full profiles.
 4. **`PackageLength` (`[2]`) & `RoundType` (`800`, `812`) — VERIFIED:** Live slots store `byte[2] = 83` or `84` while returning all `84` packages (`0..=83`). Factory `RoundType` is `0` (Radial) with `Edge = 0`; `2` represents Square/Rectangle. Also verified from live probing: XInput `GetAllFuncSetConfig` is subcommand **`80, 7`** (whereas `80, 4` returns all 4 slot `ConfigRandom` values).
 
 ---
@@ -370,13 +370,13 @@ Verified read-only over wired XInput on Linux:
 Config layout: bytes `0..790` match the V3.1 table in §4 field-for-field (key mapping, stick/trigger
 curves, motion, motors, auto-trigger, macros, UTF-16LE name). The V3.1 tail (`790..840`: extra stick
 curves, `MacroRepeat`, `MotionCurve`) is absent. Header bytes on factory slots are `[0, 3, 77]`
-(version `"3.0"`); `vader4-core` preserves them from the slot it overwrites and writes exactly `79`
+(version `"3.0"`); `space-penguin-core` preserves them from the slot it overwrites and writes exactly `79`
 packages. Profile writes reuse the Vader 4 Pro `A5 25` / `A5 24` / `A5 2A` / `A5 29` sequence and
 are verified on hardware (byte-identical rewrite and a profile-name change, read back and restored).
 
 Apex 4 differences from Vader 4 Pro, verified live:
 - **Reading (`A5 21`) or writing (`A5 25`) a slot makes it the active profile** (`GamePadInfo[27]`
-  follows it). `vader4-core` queries the active slot before each Apex 4 transfer and switches back
+  follows it). `space-penguin-core` queries the active slot before each Apex 4 transfer and switches back
   afterwards.
 - **`SwitchConfig` (`A5 50 05 <cfgId>`) reports success as `[17] == 1`**, not `0`.
 
@@ -384,7 +384,7 @@ LED handling (from Flydigi Space Station 4.2.0.9, `Flydigi.ControllerSdk.dll` /
 `Flydigi.SharedResources.dll`, static analysis only):
 - `MappingConfigParserV30.ParseConfigToArray` copies the legacy LED block (`3..13`, `OldLedConfig`)
   back **verbatim** from what it read; Space Station never re-encodes it. Rewriting it (for example
-  as mode `6` with a colour) leaves an Apex 4 showing a static colour. `vader4-core` therefore leaves
+  as mode `6` with a colour) leaves an Apex 4 showing a static colour. `space-penguin-core` therefore leaves
   bytes `3..13` untouched whenever the slot has a `NewLedConfig` payload.
 - `NewLedConfig` (`RgbConfigParserV30`): `[0..2]` version, `[2]` ClickFeedback (`1` = on),
   `[3]` LoopStart, `[4]` LoopEnd, `[5]` LoopTime, `[6]` Brightness, `[7]` RgbNum, `[8]` LedMode,
@@ -400,7 +400,7 @@ LED handling (from Flydigi Space Station 4.2.0.9, `Flydigi.ControllerSdk.dll` /
 ### 7.1 Apex 4 Screen Image Upload (verified on hardware)
 
 From `UploadPicCommandK2Factory` and the `UploadPic2K2*CommandXInput` classes; implemented in
-`vader4-core/src/protocol/screen.rs`.
+`space-penguin-core/src/protocol/screen.rs`.
 
 - **Frame:** 25 604 bytes = LVGL v8 header `04 80 02 0A` (true colour, 160×80) + 160×80 RGB565,
   **high byte first**, row-major. Up to 35 frames. Factory animation:
@@ -430,7 +430,7 @@ From `UploadPicCommandK2Factory` and the `UploadPic2K2*CommandXInput` classes; i
 - Not relayed: `A5 30 02` (screen settings) gets no reply.
 - **Profile writes:** chunk acks arrive in ~6 ms (the final chunk included), but after a slot is
   written the controller stops answering for several seconds while it saves. Commands sent in that
-  window are lost, which earlier looked like failed final chunks. `vader4-core` waits until
+  window are lost, which earlier looked like failed final chunks. `space-penguin-core` waits until
   `GamePadInfo` is answered again before and after each wireless write, then reads the slot back
   to verify. Separately, the receiver occasionally re-enumerates on USB a few seconds after a save
   (seen 3× in ~15 writes); if that cuts a following write short, the slot stays incomplete until it

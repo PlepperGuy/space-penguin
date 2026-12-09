@@ -1,5 +1,5 @@
 {
-  description = "Flydigi Vader 4 Pro onboard memory configurator (CLI + GUI)";
+  description = "Space Penguin — Unofficial Linux onboard memory configurator for Flydigi controllers (CLI + GUI)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -18,9 +18,9 @@
         xorg.libXi
         xorg.libXrandr
       ];
-      vader4ctlPkg = pkgs.rustPlatform.buildRustPackage {
-        pname = "vader4ctl";
-        version = "0.1.1";
+      spacePenguinPkg = pkgs.rustPlatform.buildRustPackage {
+        pname = "space-penguin";
+        version = "0.2.0";
         src = ./.;
 
         cargoLock = {
@@ -39,39 +39,39 @@
         ] ++ guiLibs;
 
         postInstall = ''
-          install -Dm644 udev/99-flydigi-vader4.rules \
-            "$out/lib/udev/rules.d/99-flydigi-vader4.rules"
-          install -Dm644 packaging/vader4-gui.desktop \
-            "$out/share/applications/vader4-gui.desktop"
-          install -Dm644 packaging/vader4-gui.svg \
-            "$out/share/icons/hicolor/scalable/apps/vader4-gui.svg"
+          install -Dm644 udev/99-space-penguin.rules \
+            "$out/lib/udev/rules.d/99-space-penguin.rules"
+          install -Dm644 packaging/space-penguin.desktop \
+            "$out/share/applications/space-penguin.desktop"
+          install -Dm644 packaging/space-penguin.svg \
+            "$out/share/icons/hicolor/scalable/apps/space-penguin.svg"
 
-          wrapProgram "$out/bin/vader4-gui" \
+          wrapProgram "$out/bin/spacepenguin-gui" \
             --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath guiLibs}"
         '';
 
         meta = with pkgs.lib; {
-          description = "Flydigi Vader 4 Pro onboard memory configurator (CLI + GUI)";
+          description = "Space Penguin — Unofficial Linux onboard memory configurator for Flydigi controllers (CLI + GUI)";
           license = licenses.mit;
           platforms = [ "x86_64-linux" ];
-          mainProgram = "vader4ctl";
+          mainProgram = "spacepenguin";
         };
       };
     in
     {
       packages.${system} = {
-        default = vader4ctlPkg;
-        vader4ctl = vader4ctlPkg;
+        default = spacePenguinPkg;
+        space-penguin = spacePenguinPkg;
       };
 
       apps.${system} = {
         default = {
           type = "app";
-          program = "${vader4ctlPkg}/bin/vader4-gui";
+          program = "${spacePenguinPkg}/bin/spacepenguin-gui";
         };
-        vader4ctl = {
+        spacepenguin = {
           type = "app";
-          program = "${vader4ctlPkg}/bin/vader4ctl";
+          program = "${spacePenguinPkg}/bin/spacepenguin";
         };
       };
     };

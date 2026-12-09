@@ -3030,6 +3030,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "space-penguin-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "space-penguin-core",
+]
+
+[[package]]
+name = "space-penguin-core"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "hidapi",
+ "image",
+ "rusb",
+ "serde",
+ "serde_json",
+ "tar",
+ "thiserror 2.0.21",
+ "toml",
+ "ureq",
+]
+
+[[package]]
+name = "space-penguin-gui"
+version = "0.2.0"
+dependencies = [
+ "eframe",
+ "space-penguin-core",
+]
+
+[[package]]
 name = "spirv"
 version = "0.3.0+sdk-1.3.268.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3444,38 +3476,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "vader4-cli"
-version = "0.1.1"
-dependencies = [
- "clap",
- "vader4-core",
-]
-
-[[package]]
-name = "vader4-core"
-version = "0.1.1"
-dependencies = [
- "flate2",
- "hidapi",
- "image",
- "rusb",
- "serde",
- "serde_json",
- "tar",
- "thiserror 2.0.21",
- "toml",
- "ureq",
-]
-
-[[package]]
-name = "vader4-gui"
-version = "0.1.1"
-dependencies = [
- "eframe",
- "vader4-core",
-]
 
 [[package]]
 name = "vcpkg"

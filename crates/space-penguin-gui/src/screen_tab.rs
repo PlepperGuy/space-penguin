@@ -2,8 +2,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use vader4_core::protocol::screen::{self, MAX_FRAMES};
-use vader4_core::protocol::screen_image::{self, Fit, Prepared};
+use space_penguin_core::protocol::screen::{self, MAX_FRAMES};
+use space_penguin_core::protocol::screen_image::{self, Fit, Prepared};
 
 use crate::picker;
 use crate::theme;

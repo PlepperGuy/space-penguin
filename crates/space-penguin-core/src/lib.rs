@@ -1,4 +1,4 @@
-//! Core library for configuring Flydigi Vader 4 Pro onboard memory over wired USB.
+//! Core library for Space Penguin: onboard memory configuration for Flydigi controllers.
 
 pub mod error;
 pub mod model;

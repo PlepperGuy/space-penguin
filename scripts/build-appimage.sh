@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build a local AppImage of vader4-gui (+ vader4ctl via `--cli`), same layout as the release CI.
+# Build a local AppImage of spacepenguin-gui (+ spacepenguin via `--cli`), same layout as the release CI.
 #
 # Needs appimagetool: either on PATH, or point APPIMAGETOOL at the downloaded
 # appimagetool-x86_64.AppImage (https://github.com/AppImage/appimagetool/releases).
-# Output: target/appimage/vader4-gui-v<version>-x86_64.AppImage
+# Output: target/appimage/space-penguin-v<version>-x86_64.AppImage
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,14 +19,14 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
 OUT_DIR="target/appimage"
 APPDIR="$OUT_DIR/AppDir"
 
-cargo build --release -p vader4-gui -p vader4-cli
+cargo build --release -p space-penguin-gui -p space-penguin-cli
 
 rm -rf "$APPDIR"
-install -Dm755 target/release/vader4-gui "$APPDIR/usr/bin/vader4-gui"
-install -Dm755 target/release/vader4ctl "$APPDIR/usr/bin/vader4ctl"
-install -Dm644 packaging/vader4-gui.desktop "$APPDIR/vader4-gui.desktop"
-install -Dm644 packaging/vader4-gui.svg "$APPDIR/vader4-gui.svg"
-ln -sf vader4-gui.svg "$APPDIR/.DirIcon"
+install -Dm755 target/release/spacepenguin-gui "$APPDIR/usr/bin/spacepenguin-gui"
+install -Dm755 target/release/spacepenguin "$APPDIR/usr/bin/spacepenguin"
+install -Dm644 packaging/space-penguin.desktop "$APPDIR/space-penguin.desktop"
+install -Dm644 packaging/space-penguin.svg "$APPDIR/space-penguin.svg"
+ln -sf space-penguin.svg "$APPDIR/.DirIcon"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
@@ -34,13 +34,13 @@ HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 export PATH="$HERE/usr/bin:$PATH"
 if [ "${1:-}" = "--cli" ]; then
   shift
-  exec "$HERE/usr/bin/vader4ctl" "$@"
+  exec "$HERE/usr/bin/spacepenguin" "$@"
 fi
-exec "$HERE/usr/bin/vader4-gui" "$@"
+exec "$HERE/usr/bin/spacepenguin-gui" "$@"
 EOF
 chmod 0755 "$APPDIR/AppRun"
 
-OUT="$OUT_DIR/vader4-gui-v${VERSION}-x86_64.AppImage"
+OUT="$OUT_DIR/space-penguin-v${VERSION}-x86_64.AppImage"
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" "$OUT"
 chmod 0755 "$OUT"
 echo "Built $OUT"

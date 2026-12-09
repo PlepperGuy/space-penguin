@@ -9,12 +9,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 use eframe::egui;
-use vader4_core::model::{DeviceInfo, LiveTriggerEffect, Profile, Slot, TriggerSide};
-use vader4_core::protocol::codec::Vader4Codec;
-use vader4_core::protocol::{Apex4Settings, GlobalSettings, RawFlashBlob};
-use vader4_core::transport::usb::WiredUsbTransport;
-use vader4_core::transport::ControllerTransport;
-use vader4_core::Result;
+use space_penguin_core::model::{DeviceInfo, LiveTriggerEffect, Profile, Slot, TriggerSide};
+use space_penguin_core::protocol::codec::Vader4Codec;
+use space_penguin_core::protocol::{Apex4Settings, GlobalSettings, RawFlashBlob};
+use space_penguin_core::transport::usb::WiredUsbTransport;
+use space_penguin_core::transport::ControllerTransport;
+use space_penguin_core::Result;
 
 pub type Transport = Box<dyn ControllerTransport + Send>;
 
@@ -126,7 +126,7 @@ fn run(
     let Some(mut t) = transport else {
         return (
             None,
-            Err(vader4_core::Error::Transport("no controller connected".into())),
+            Err(space_penguin_core::Error::Transport("no controller connected".into())),
         );
     };
     let result = run_on(&mut t, job, progress);
@@ -183,7 +183,7 @@ fn run_on(t: &mut Transport, job: Job, progress: &Progress) -> Result<Outcome> {
         Job::BackupAll(dir) => {
             fs::create_dir_all(&dir)?;
             for n in 1..=4u8 {
-                let slot = Slot::try_from(n).map_err(vader4_core::Error::Validation)?;
+                let slot = Slot::try_from(n).map_err(space_penguin_core::Error::Validation)?;
                 let blob = t.read_raw_slot(slot)?;
                 fs::write(dir.join(format!("slot-{n}.bin")), blob.to_archive_bytes())?;
                 progress.done.store(n as usize, Ordering::Relaxed);
@@ -254,8 +254,8 @@ fn run_on(t: &mut Transport, job: Job, progress: &Progress) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vader4_core::protocol::codec::ProfileCodec;
-    use vader4_core::transport::MockTransport;
+    use space_penguin_core::protocol::codec::ProfileCodec;
+    use space_penguin_core::transport::MockTransport;
 
     fn mock_with_slots() -> Transport {
         let mut mock = MockTransport::default();
@@ -267,7 +267,10 @@ mod tests {
     }
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vader4-gui-test-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "space-penguin-gui-test-{name}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         dir
     }

@@ -1,4 +1,4 @@
-//! GitHub release checker and self-updater for `vader4ctl` and `vader4-gui`.
+//! GitHub release checker and self-updater for `spacepenguin` and `spacepenguin-gui`.
 
 use std::fs;
 use std::io::Read;
@@ -12,7 +12,7 @@ use tar::Archive;
 use crate::{Error, Result};
 
 /// Public GitHub repository slug (`owner/repo`).
-pub const GITHUB_REPO: &str = "PlepperGuy/flydigi-vader4-linux";
+pub const GITHUB_REPO: &str = "PlepperGuy/space-penguin";
 
 /// Compile-time crate version.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -108,7 +108,7 @@ pub fn detect_install_kind() -> InstallKind {
 }
 
 fn is_dir_writable(dir: &Path) -> bool {
-    let probe = dir.join(format!(".vader4-write-probe-{}", std::process::id()));
+    let probe = dir.join(format!(".space-penguin-write-probe-{}", std::process::id()));
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -122,11 +122,11 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
-/// Query GitHub Releases for the latest public release of `PlepperGuy/flydigi-vader4-linux`.
+/// Query GitHub Releases for the latest public release of `PlepperGuy/space-penguin`.
 pub fn check_latest_release() -> Result<ReleaseInfo> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
     let resp = ureq::get(&url)
-        .set("User-Agent", &format!("vader4ctl/{CURRENT_VERSION}"))
+        .set("User-Agent", &format!("spacepenguin/{CURRENT_VERSION}"))
         .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(10))
         .call()
@@ -157,7 +157,7 @@ pub fn check_latest_release() -> Result<ReleaseInfo> {
     })
 }
 
-/// Download the Linux tarball for `release` and atomically replace `vader4ctl` and `vader4-gui`
+/// Download the Linux tarball for `release` and atomically replace `spacepenguin` and `spacepenguin-gui`
 /// in the current executable's directory.
 pub fn self_update(release: &ReleaseInfo) -> Result<UpdateOutcome> {
     let install_dir = match detect_install_kind() {
@@ -170,7 +170,7 @@ pub fn self_update(release: &ReleaseInfo) -> Result<UpdateOutcome> {
         }
         InstallKind::ReadOnlyDir(dir) => {
             return Err(Error::Update(format!(
-                "Install directory {} is not writable by the current user. Run `sudo vader4ctl update` or download from GitHub.",
+                "Install directory {} is not writable by the current user. Run `sudo spacepenguin update` or download from GitHub.",
                 dir.display()
             )));
         }
@@ -184,7 +184,7 @@ pub fn self_update(release: &ReleaseInfo) -> Result<UpdateOutcome> {
     };
 
     let resp = ureq::get(asset_url)
-        .set("User-Agent", &format!("vader4ctl/{CURRENT_VERSION}"))
+        .set("User-Agent", &format!("spacepenguin/{CURRENT_VERSION}"))
         .timeout(Duration::from_secs(60))
         .call()
         .map_err(|e| Error::Update(format!("Failed to download release archive: {e}")))?;
@@ -214,7 +214,7 @@ pub fn self_update(release: &ReleaseInfo) -> Result<UpdateOutcome> {
             continue;
         };
 
-        if file_name == "vader4ctl" || file_name == "vader4-gui" {
+        if file_name == "spacepenguin" || file_name == "spacepenguin-gui" {
             let dest = install_dir.join(file_name);
             let tmp = install_dir.join(format!(".{file_name}.update-tmp"));
             let mut out = fs::File::create(&tmp)?;
@@ -234,7 +234,7 @@ pub fn self_update(release: &ReleaseInfo) -> Result<UpdateOutcome> {
 
     if updated_binaries.is_empty() {
         return Err(Error::Update(
-            "Release archive did not contain `vader4ctl` or `vader4-gui` binaries".into(),
+            "Release archive did not contain `spacepenguin` or `spacepenguin-gui` binaries".into(),
         ));
     }
 
