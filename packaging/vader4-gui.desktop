@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Vader 4 Pro Configurator
-Comment=Configure Flydigi Vader 4 Pro onboard memory over wired USB
+Name=Flydigi Configurator
+Comment=Configure Flydigi Vader 4 Pro & Apex 4 onboard memory over USB or 2.4 GHz dongle
 Exec=vader4-gui
 Icon=vader4-gui
 Terminal=false
 Categories=Settings;HardwareSettings;Utility;
-Keywords=flydigi;vader4;gamepad;controller;remap;
+Keywords=flydigi;vader4;apex4;gamepad;controller;remap;

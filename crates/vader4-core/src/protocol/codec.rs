@@ -1,14 +1,19 @@
 use super::{
-    NEW_LED_LEN, RawFlashBlob, V31_CONFIG_READ_LEN, V31_CONFIG_WRITE_LEN, V31_READ_PACKAGES,
+    NEW_LED_LEN, RawFlashBlob, V30_CONFIG_LEN, V31_CONFIG_READ_LEN, V31_CONFIG_WRITE_LEN,
+    V31_READ_PACKAGES,
 };
 use crate::model::{
     BasicConfig, ButtonAction, ButtonMapping, ButtonsConfig, CircularityMode, CurvePoint,
     GyroActivation, GyroConfig, GyroOutputMode, LedMode, LightingConfig, MacroDefinition,
     MacroStep, MacroTriggerMode, MacrosConfig, PhysicalButton, Profile, RgbColor, RumbleConfig,
-    Slot, StickConfig, SticksConfig, TriggerConfig, TriggerMode, TriggerVibrationMode,
-    TriggersConfig, TurboConfig,
+    ForceFeedback, Slot, StickConfig, SticksConfig, TriggerConfig, TriggersConfig, TurboConfig,
+    TurboMode,
 };
 use crate::{Error, Result};
+
+/// Total press/release actions the controller stores across all macros
+/// (`MappingConfigParser.GetMaxMacroActionCount` for V3.x profiles).
+pub const MAX_MACRO_ACTIONS: usize = 128;
 
 /// Hardware macro step tick unit in milliseconds.
 ///
@@ -54,6 +59,9 @@ impl Vader4Codec {
 
     /// Encodes `profile` into V3.1 config bytes (`840` B, compatible with `830`-byte writes) and
     /// `500`-byte `NewLedConfig` bytes, optionally preserving untouched/reserved bytes from `base`.
+    ///
+    /// When `base` is a V3.0 (`790` B, Apex 4) slot, the output keeps the base header bytes
+    /// `[0..3]` and is truncated to `790` bytes so it matches the controller's layout.
     pub fn encode_profile_onto(
         &self,
         profile: &Profile,
@@ -61,6 +69,7 @@ impl Vader4Codec {
     ) -> Result<RawFlashBlob> {
         profile.validate()?;
 
+        let v30_base = base.filter(|b| b.is_v30());
         let mut buf = vec![0xFFu8; V31_CONFIG_READ_LEN];
         if let Some(base_blob) = base {
             let copy_len = base_blob.bytes.len().min(V31_CONFIG_READ_LEN);
@@ -76,15 +85,37 @@ impl Vader4Codec {
             ]);
             buf[790..802].copy_from_slice(&[0, 50, 62, 75, 87, 100, 112, 125, 137, 150, 0, 0]);
             buf[802..814].copy_from_slice(&[0, 50, 62, 75, 87, 100, 112, 125, 137, 150, 0, 0]);
+            // Stick / trigger curve Type bytes (`SensitivityType` Default = 0)
+            for at in [109, 116, 123, 130] {
+                buf[at] = 0;
+            }
+            // Force-trigger blocks: factory bind settings, Normal mode, zero params
+            for at in [185, 205] {
+                buf[at..at + 20].fill(0);
+                buf[at + 2..at + 9].copy_from_slice(&[10, 10, 100, 1, 255, 70, 0]);
+            }
+            // LunpanMapping is never written by the vendor app; factory value is [0, 0]
+            buf[183..185].fill(0);
         }
 
-        // Header [0..3]: version "3.1" ([1, 3]) and package length header (84 -> 83 packages max)
-        buf[0] = 1;
-        buf[1] = 3;
-        buf[2] = V31_READ_PACKAGES as u8;
+        // Header [0..3]: version "3.1" ([1, 3]) and package length header (84 -> 83 packages max).
+        // V3.0 (Apex 4) slots keep their own header bytes from `base`.
+        if v30_base.is_none() {
+            buf[0] = 1;
+            buf[1] = 3;
+            buf[2] = V31_READ_PACKAGES as u8;
+        }
 
-        // Legacy LED block [3..13]
-        encode_legacy_led(&profile.lighting, &mut buf[3..13]);
+        // Legacy LED block [3..13]. Flydigi Space Station never re-encodes this block for
+        // controllers with a `NewLedConfig` payload: it copies the bytes it read back verbatim
+        // (`OldLedConfig`) and only edits the NewLED block. Rewriting it here leaves an Apex 4
+        // stuck on a static colour, so only encode it when there is no NewLED payload.
+        let base_has_new_led = base
+            .and_then(|b| b.led_bytes.as_deref())
+            .is_some_and(|led| led.len() == NEW_LED_LEN);
+        if !base_has_new_led {
+            encode_legacy_led(&profile.lighting, &mut buf[3..13]);
+        }
 
         // Key mapping block [13..109] + record macro -> trigger button map
         let mut macro_trigger_btn: std::collections::HashMap<u8, u8> =
@@ -106,16 +137,12 @@ impl Vader4Codec {
         );
         tail_buf[24..30].fill(0xFF);
 
-        // Trigger curves [123..137], trigger motors [154..183], auto-trigger [185..225]
+        // Trigger curves [123..137], trigger motors [154..183], force-trigger blocks [185..225]
         encode_trigger_curve(&profile.triggers.left, &mut main_buf[123..130]);
         encode_trigger_curve(&profile.triggers.right, &mut main_buf[130..137]);
-        encode_trigger_motors(
-            &profile.triggers,
-            &profile.rumble,
-            &mut main_buf[154..183],
-        );
-        encode_auto_trigger(&profile.triggers.left, &mut main_buf[185..205]);
-        encode_auto_trigger(&profile.triggers.right, &mut main_buf[205..225]);
+        encode_trigger_motors(&profile.rumble, &mut main_buf[154..183]);
+        encode_force_feedback(&profile.triggers.left.force_feedback, &mut main_buf[185..205]);
+        encode_force_feedback(&profile.triggers.right.force_feedback, &mut main_buf[205..225]);
 
         // Motion mapping [137..145] + MotionCurve [830..836]
         encode_motion(
@@ -128,9 +155,7 @@ impl Vader4Codec {
         // Grip rumble motors [145..154]
         encode_rumble_motors(&profile.rumble, &mut main_buf[145..154]);
 
-        // D-Pad 8-way / LunpanMapping [183..185]
-        main_buf[183] = u8::from(profile.basic.dpad_8way);
-        main_buf[184] = 0;
+        // LunpanMapping [183..185] is copied through unchanged, as Space Station does.
 
         // Reserved ConfigRevNum [227..230]
         main_buf[227..230].fill(0xFF);
@@ -144,9 +169,8 @@ impl Vader4Codec {
         )?;
         main_buf[768..770].fill(0xFF);
 
-        // Profile name [770..786] (UTF-16LE, up to 8 code units) + ConfigNameRevNum [786..790]
-        encode_name(&profile.name, &mut main_buf[770..786]);
-        main_buf[786..790].fill(0xFF);
+        // Profile name [770..790] (UTF-16LE, up to 10 code units)
+        encode_name(&profile.name, &mut main_buf[770..790]);
 
         // NewLedConfig [500 bytes]
         let mut led_buf = vec![0xFFu8; NEW_LED_LEN];
@@ -159,6 +183,24 @@ impl Vader4Codec {
         }
         encode_new_led(&profile.lighting, &mut led_buf, preserve_led_hdr);
 
+        // Keep the slot's original bytes for every section the caller did not change, so that
+        // settings the profile model cannot represent (per-LED colours, trigger force modes,
+        // turbo details, ...) survive an edit of an unrelated field.
+        if let Some(base_blob) = base {
+            if let Ok(base_profile) = self.decode_profile(base_blob) {
+                preserve_unchanged_sections(
+                    profile,
+                    &base_profile,
+                    base_blob,
+                    &mut buf,
+                    &mut led_buf,
+                );
+            }
+        }
+
+        if v30_base.is_some() {
+            buf.truncate(V30_CONFIG_LEN);
+        }
         Ok(RawFlashBlob::with_led(buf, led_buf))
     }
 }
@@ -169,42 +211,46 @@ impl ProfileCodec for Vader4Codec {
     }
 
     fn decode_profile(&self, raw: &RawFlashBlob) -> Result<Profile> {
-        if raw.bytes.len() < V31_CONFIG_WRITE_LEN {
+        if raw.bytes.len() < V30_CONFIG_LEN {
             return Err(Error::Protocol(format!(
-                "V3.1 config buffer too short: {} bytes (expected at least {V31_CONFIG_WRITE_LEN})",
+                "config buffer too short: {} bytes (expected at least {V30_CONFIG_LEN})",
                 raw.bytes.len()
             )));
         }
         let d = &raw.bytes;
         if d[1] != 3 {
             return Err(Error::Protocol(format!(
-                "unsupported protocol version byte {} at offset 1; expected 3 (V3.1)",
+                "unsupported protocol version byte {} at offset 1; expected 3 (V3.0/V3.1)",
                 d[1]
             )));
         }
 
-        let name = decode_name(&d[770..786]);
+        let name = decode_name(&d[770..790]);
         let basic = BasicConfig {
             active_slot: Slot::Slot1,
             polling_rate_hz: 1000,
             sleep_timeout_min: 15,
             swap_ab_xy: false,
-            dpad_8way: d[183] != 0,
         };
 
         let macros = decode_macros(&d[230..768]);
         let buttons = decode_key_mappings(&d[13..109], &macros, &d[230..768]);
 
-        let left_extra = &d[790..802];
-        let right_extra = &d[802..814];
+        // V3.0 (Apex 4) slots have no extra stick block; 0xFF means "absent" to `decode_stick`.
+        const NO_EXTRA: [u8; 12] = [0xFF; 12];
+        let (left_extra, right_extra) = if d.len() >= V31_CONFIG_WRITE_LEN {
+            (&d[790..802], &d[802..814])
+        } else {
+            (&NO_EXTRA[..], &NO_EXTRA[..])
+        };
         let sticks = SticksConfig {
             left: decode_stick(&d[109..116], left_extra),
             right: decode_stick(&d[116..123], right_extra),
         };
 
         let triggers = TriggersConfig {
-            left: decode_trigger(&d[123..130], &d[155..169], &d[185..205]),
-            right: decode_trigger(&d[130..137], &d[169..183], &d[205..225]),
+            left: decode_trigger(&d[123..130], &d[185..205]),
+            right: decode_trigger(&d[130..137], &d[205..225]),
         };
 
         let motion_curve = if d.len() >= V31_CONFIG_READ_LEN {
@@ -238,6 +284,119 @@ impl ProfileCodec for Vader4Codec {
     }
 }
 
+/// Copies `base` bytes back over `buf` for `range` (clamped to both buffers).
+fn keep_base(buf: &mut [u8], base: &[u8], range: std::ops::Range<usize>) {
+    let end = range.end.min(buf.len()).min(base.len());
+    if range.start < end {
+        buf[range.start..end].copy_from_slice(&base[range.start..end]);
+    }
+}
+
+fn mapping_for(buttons: &ButtonsConfig, btn: PhysicalButton) -> Option<&ButtonMapping> {
+    buttons.mappings.iter().find(|m| m.physical == btn)
+}
+
+/// Restores base-slot bytes for every profile section whose decoded value is unchanged.
+///
+/// `profile` was encoded over `base_blob` into `buf` / `led_buf`; `base_profile` is
+/// `base_blob` decoded. A section is only re-encoded when the caller actually changed it.
+fn preserve_unchanged_sections(
+    profile: &Profile,
+    base_profile: &Profile,
+    base_blob: &RawFlashBlob,
+    buf: &mut [u8],
+    led_buf: &mut [u8],
+) {
+    let base = &base_blob.bytes;
+
+    // Reserved / bookkeeping bytes are never modelled.
+    keep_base(buf, base, 225..230);
+    keep_base(buf, base, 768..770);
+    keep_base(buf, base, 814..820);
+    keep_base(buf, base, 836..840);
+
+    if profile.lighting == base_profile.lighting {
+        keep_base(buf, base, 3..13);
+        if let Some(base_led) = base_blob.led_bytes.as_deref() {
+            if base_led.len() == led_buf.len() {
+                led_buf.copy_from_slice(base_led);
+            }
+        }
+    }
+
+    // Key mapping [13..109]: per key. Keys the model cannot represent always keep their bytes.
+    let macros_equal = profile.macros == base_profile.macros;
+    for key_id in 0..32u8 {
+        let keep = match key_id_to_button(key_id) {
+            None => true,
+            Some(btn) => {
+                let new = mapping_for(&profile.buttons, btn);
+                let old = mapping_for(&base_profile.buttons, btn);
+                let is_macro = |m: Option<&ButtonMapping>| {
+                    m.is_some_and(|m| matches!(m.action, ButtonAction::Macro { .. }))
+                };
+                new == old && (macros_equal || !(is_macro(new) || is_macro(old)))
+            }
+        };
+        if keep {
+            let start = 13 + usize::from(key_id) * 3;
+            keep_base(buf, base, start..start + 3);
+        }
+    }
+    if macros_equal {
+        keep_base(buf, base, 230..768);
+        keep_base(buf, base, 820..830);
+    }
+
+    if profile.sticks.left == base_profile.sticks.left {
+        keep_base(buf, base, 109..116);
+        keep_base(buf, base, 790..802);
+    }
+    if profile.sticks.right == base_profile.sticks.right {
+        keep_base(buf, base, 116..123);
+        keep_base(buf, base, 802..814);
+    }
+
+    // Trigger curve and force-feedback block are separate sections.
+    let same_curve = |a: &TriggerConfig, b: &TriggerConfig| {
+        a.inner_deadzone == b.inner_deadzone
+            && a.outer_deadzone == b.outer_deadzone
+            && a.curve == b.curve
+    };
+    for (new, old, curve_at, force_at) in [
+        (&profile.triggers.left, &base_profile.triggers.left, 123, 185),
+        (&profile.triggers.right, &base_profile.triggers.right, 130, 205),
+    ] {
+        if same_curve(new, old) {
+            keep_base(buf, base, curve_at..curve_at + 7);
+        }
+        if new.force_feedback == old.force_feedback {
+            keep_base(buf, base, force_at..force_at + 20);
+        }
+    }
+    if profile.rumble.trigger_left == base_profile.rumble.trigger_left
+        && profile.rumble.trigger_right == base_profile.rumble.trigger_right
+    {
+        keep_base(buf, base, 154..183);
+    }
+    if profile.rumble.grip_left == base_profile.rumble.grip_left
+        && profile.rumble.grip_right == base_profile.rumble.grip_right
+    {
+        keep_base(buf, base, 145..154);
+    }
+
+    if profile.gyro == base_profile.gyro {
+        keep_base(buf, base, 137..145);
+        keep_base(buf, base, 830..836);
+    }
+
+    keep_base(buf, base, 183..185);
+
+    if profile.name == base_profile.name {
+        keep_base(buf, base, 770..790);
+    }
+}
+
 /// Maps a physical button to its Flydigi `GamePadKey` index (`0..31`).
 pub fn button_to_key_id(btn: PhysicalButton) -> u8 {
     match btn {
@@ -263,6 +422,7 @@ pub fn button_to_key_id(btn: PhysicalButton) -> u8 {
         PhysicalButton::M2 => 19,
         PhysicalButton::M3 => 20,
         PhysicalButton::M4 => 21,
+        PhysicalButton::Menu => 24,
         PhysicalButton::Home => 27,
     }
 }
@@ -292,6 +452,7 @@ pub fn key_id_to_button(id: u8) -> Option<PhysicalButton> {
         19 => Some(PhysicalButton::M2),
         20 => Some(PhysicalButton::M3),
         21 => Some(PhysicalButton::M4),
+        24 => Some(PhysicalButton::Menu),
         27 => Some(PhysicalButton::Home),
         _ => None,
     }
@@ -305,9 +466,17 @@ fn hw_to_pct(hw: u8) -> u8 {
     (((hw.min(127) as u16) * 100 + 63) / 127).min(100) as u8
 }
 
+/// Writes a UTF-16LE profile name into the 20-byte name field (`770..790`).
+///
+/// Factory slots zero-pad to byte 16 and keep `0xFF` in the last 4 bytes, so a name of up to
+/// 8 units leaves `dst[16..20]` as it was; longer names (up to 10 units) use those bytes.
 fn encode_name(name: &str, dst: &mut [u8]) {
-    dst.fill(0);
-    for (idx, unit) in name.encode_utf16().take(dst.len() / 2).enumerate() {
+    dst[..16].fill(0);
+    let units: Vec<u16> = name.encode_utf16().take(dst.len() / 2).collect();
+    if units.len() > 8 {
+        dst[16..].fill(0);
+    }
+    for (idx, unit) in units.iter().enumerate() {
         let le = unit.to_le_bytes();
         dst[idx * 2] = le[0];
         dst[idx * 2 + 1] = le[1];
@@ -328,63 +497,57 @@ fn decode_name(src: &[u8]) -> String {
     }
 }
 
+/// Key mapping [13..109], 32 keys x `[target, turbo_type, turbo_freq]`, written the way
+/// Space Station's `ParseKeyConfigToArray` does:
+/// turbo `[target, type, freq]` (type Press = 1, Click = 2), macro `[32, FF, FF]`,
+/// host-emulated / suppressed `[254, FF, FF]`, self `[FF, FF, FF]`, remap `[target, 0, 0]`.
+/// Keys without an entry in `buttons.mappings` are written as self-mapped.
 fn encode_key_mappings(
     buttons: &ButtonsConfig,
     dst: &mut [u8],
     macro_trigger_btn: &mut std::collections::HashMap<u8, u8>,
 ) -> Result<()> {
     for idx in 0..32 {
-        let base = idx * 3;
-        dst[base] = 255;
-        dst[base + 1] = 1;
-        dst[base + 2] = 0;
+        dst[idx * 3..idx * 3 + 3].copy_from_slice(&[255, 255, 255]);
     }
 
     for mapping in &buttons.mappings {
-        let idx = button_to_key_id(mapping.physical) as usize;
-        let base = idx * 3;
-        let turbo_rate = match &mapping.turbo {
-            Some(t) if t.enabled => t.rate_hz,
-            _ => 0,
-        };
-        let turbo_type = 1u8;
-
-        match &mapping.action {
-            ButtonAction::Default => {
-                dst[base] = 255;
-                dst[base + 1] = turbo_type;
-                dst[base + 2] = turbo_rate;
-            }
-            ButtonAction::GamepadButton { button } => {
-                let target_id = button_to_key_id(*button);
-                dst[base] = if target_id as usize == idx {
-                    255
-                } else {
-                    target_id
-                };
-                dst[base + 1] = turbo_type;
-                dst[base + 2] = turbo_rate;
-            }
+        let idx = button_to_key_id(mapping.physical);
+        let base = usize::from(idx) * 3;
+        let turbo = mapping.turbo.as_ref().filter(|t| t.enabled);
+        let entry: [u8; 3] = match &mapping.action {
             ButtonAction::Macro { id } => {
-                dst[base] = 32;
-                dst[base + 1] = 0;
-                dst[base + 2] = turbo_rate;
-                macro_trigger_btn.insert(*id, idx as u8);
+                macro_trigger_btn.insert(*id, idx);
+                [32, 255, 255]
             }
             ButtonAction::Disabled
             | ButtonAction::KeyboardKey { .. }
-            | ButtonAction::MouseButton { .. } => {
-                dst[base] = 254;
-                dst[base + 1] = turbo_type;
-                dst[base + 2] = turbo_rate;
-            }
+            | ButtonAction::MouseButton { .. } => [254, 255, 255],
             ButtonAction::Combo { .. } => {
                 return Err(Error::Validation(
-                    "combo button actions are not supported directly in V3.1 flash keymap; use an onboard macro instead"
+                    "combo button actions are not supported directly in the flash keymap; use an onboard macro instead"
                         .into(),
                 ));
             }
-        }
+            ButtonAction::Default | ButtonAction::GamepadButton { .. } => {
+                let target = match &mapping.action {
+                    ButtonAction::GamepadButton { button } => button_to_key_id(*button),
+                    _ => idx,
+                };
+                match turbo {
+                    Some(t) => {
+                        let kind = match t.mode {
+                            TurboMode::Hold => 1,
+                            TurboMode::Toggle => 2,
+                        };
+                        [target, kind, t.rate_hz]
+                    }
+                    None if target == idx => [255, 255, 255],
+                    None => [target, 0, 0],
+                }
+            }
+        };
+        dst[base..base + 3].copy_from_slice(&entry);
     }
 
     Ok(())
@@ -416,14 +579,19 @@ fn decode_key_mappings(
         };
         let base = (idx as usize) * 3;
         let target = src[base];
-        let turbo_rate = src[base + 2];
-        let turbo = if turbo_rate > 0 {
-            Some(TurboConfig {
+        // Turbo only when the type byte is Press (1) / Click (2) with a real frequency;
+        // `[FF, FF, FF]` (self) and `[FF, 0, 0]` (factory) are plain mappings.
+        let turbo = match (src[base + 1], src[base + 2]) {
+            (kind @ (1 | 2), rate @ 1..=254) => Some(TurboConfig {
                 enabled: true,
-                rate_hz: turbo_rate.clamp(1, 30),
-            })
-        } else {
-            None
+                rate_hz: rate,
+                mode: if kind == 2 {
+                    TurboMode::Toggle
+                } else {
+                    TurboMode::Hold
+                },
+            }),
+            _ => None,
         };
 
         if target == 32 {
@@ -477,7 +645,7 @@ fn encode_stick(stick: &StickConfig, base_dst: &mut [u8], extra_dst: &mut [u8]) 
     let p0 = stick.curve.get(1).copied().unwrap_or(CurvePoint { x: 35, y: 35 });
     let p1 = stick.curve.get(2).copied().unwrap_or(CurvePoint { x: 70, y: 70 });
 
-    base_dst[0] = 0; // Curve Type
+    // base_dst[0] (`SensitivityType`: Default/Quick/Slow/Custom) is kept as read.
     base_dst[1] = pct_to_hw(stick.inner_deadzone);
     base_dst[2] = pct_to_hw(p0.x).max(base_dst[1]);
     base_dst[3] = pct_to_hw(p0.y);
@@ -547,7 +715,7 @@ fn encode_trigger_curve(trig: &TriggerConfig, dst: &mut [u8]) {
             trig.curve.get(2).copied().unwrap_or(CurvePoint { x: 70, y: 70 }),
         )
     };
-    dst[0] = 0;
+    // dst[0] (curve Type) is kept as read, as Space Station does.
     dst[1] = pct_to_u8_255(trig.inner_deadzone);
     dst[2] = pct_to_u8_255(p0.x).max(dst[1]);
     dst[3] = pct_to_u8_255(p0.y);
@@ -556,65 +724,80 @@ fn encode_trigger_curve(trig: &TriggerConfig, dst: &mut [u8]) {
     dst[6] = pct_to_u8_255(trig.outer_deadzone);
 }
 
-fn trig_vib_to_wire(mode: TriggerVibrationMode) -> u8 {
-    match mode {
-        TriggerVibrationMode::Off => 0,
-        TriggerVibrationMode::SyncGrip => 1,
-        TriggerVibrationMode::Independent => 2,
-    }
-}
-
-fn wire_to_trig_vib(v: u8) -> TriggerVibrationMode {
-    match v {
-        1 => TriggerVibrationMode::SyncGrip,
-        2 => TriggerVibrationMode::Independent,
-        _ => TriggerVibrationMode::Off,
-    }
-}
-
-fn encode_trigger_motors(
-    triggers: &TriggersConfig,
-    rumble: &RumbleConfig,
-    dst: &mut [u8],
-) {
-    let any_on = triggers.left.vibration_mode != TriggerVibrationMode::Off
-        || triggers.right.vibration_mode != TriggerVibrationMode::Off
-        || rumble.trigger_left > 0
-        || rumble.trigger_right > 0;
+/// Trigger vibration motors [154..183] (Vader 4 Pro impulse triggers). Like Space Station's
+/// `SaveTriggerVibrationConfig`, only the main switch and the linear-motor scale bytes are
+/// written; the type and micro-motor bytes are kept as read. Apex 4 never uses this block.
+fn encode_trigger_motors(rumble: &RumbleConfig, dst: &mut [u8]) {
+    let any_on = rumble.trigger_left > 0 || rumble.trigger_right > 0;
     dst[0] = u8::from(!any_on);
-
-    // L.LineGear [1..8], L.MicrGear [8..15], R.LineGear [15..22], R.MicrGear [22..29]
-    // Preserve factory Min/Max/Filter/Vibrlimit/TimeLimit bytes; update Type and Scale fields.
-    dst[1] = trig_vib_to_wire(triggers.left.vibration_mode);
     dst[6] = rumble.trigger_left;
-    dst[13] = triggers.left.vibration_strength;
-    dst[15] = trig_vib_to_wire(triggers.right.vibration_mode);
     dst[20] = rumble.trigger_right;
-    dst[27] = triggers.right.vibration_strength;
 }
 
-fn encode_auto_trigger(trig: &TriggerConfig, dst: &mut [u8]) {
-    dst[0] = match trig.mode {
-        TriggerMode::HairTrigger => 1,
-        TriggerMode::Analog => {
-            if trig.vibration_mode != TriggerVibrationMode::Off {
-                2
-            } else {
-                0
-            }
+/// Writes one force-trigger block (20 bytes) the way `SaveTriggerAdapterConfig` does:
+/// `[mode, vib_flag, filter, scale, bind_param[5], mixed_border, param[10]]`. Filter, scale,
+/// bind params (except in Vibration mode), MixedBorder and `param[5..10]` are kept as read.
+///
+/// NOTE (Issue #1): Space Station static-analysis layout; an off-by-one was reported on live
+/// Apex 4 hardware and is left verbatim pending hardware confirmation.
+fn encode_force_feedback(ff: &ForceFeedback, dst: &mut [u8]) {
+    dst[0] = ff.wire_mode();
+    dst[1] = if matches!(ff, ForceFeedback::Vibration { .. }) { 2 } else { 0 };
+    let params: [u8; 5] = match *ff {
+        ForceFeedback::Normal => [0, 0, 0, 0, 0],
+        ForceFeedback::Race { start, resistance } => [start, resistance, 0, 0, 0],
+        ForceFeedback::Sniper {
+            start,
+            press_level,
+            vibration_level,
+            vibration_frequency,
+            match_start,
+        } => [start, press_level, vibration_level, vibration_frequency, match_start],
+        ForceFeedback::Recoil {
+            start,
+            end,
+            resistance,
+            match_start,
+        } => [start, end, resistance, 0, match_start],
+        ForceFeedback::Lock { start } => [start, 255, 1, 0, 0],
+        ForceFeedback::Vibration { stroke, frequency } => {
+            dst[4..9].copy_from_slice(&[stroke, 1, 1, frequency, 0]);
+            [stroke, frequency, 1, 90, 0]
         }
     };
-    dst[1] = trig_vib_to_wire(trig.vibration_mode);
-    dst[2] = dst[2].min(100);
-    dst[3] = trig.vibration_strength;
-    dst[9] = trig.hair_trigger_point;
+    dst[10..15].copy_from_slice(&params);
 }
 
-fn decode_trigger(
-    curve_src: &[u8],
-    gear_src: &[u8],
-    auto_src: &[u8],
-) -> TriggerConfig {
+fn decode_force_feedback(src: &[u8]) -> ForceFeedback {
+    let p = &src[10..15];
+    match src[0] {
+        1 => ForceFeedback::Race {
+            start: p[0],
+            resistance: p[1],
+        },
+        2 => ForceFeedback::Sniper {
+            start: p[0],
+            press_level: p[1],
+            vibration_level: p[2],
+            vibration_frequency: p[3],
+            match_start: p[4],
+        },
+        3 => ForceFeedback::Recoil {
+            start: p[0],
+            end: p[1],
+            resistance: p[2],
+            match_start: p[4],
+        },
+        4 => ForceFeedback::Lock { start: p[0] },
+        5 => ForceFeedback::Vibration {
+            stroke: p[0],
+            frequency: p[1],
+        },
+        _ => ForceFeedback::Normal,
+    }
+}
+
+fn decode_trigger(curve_src: &[u8], force_src: &[u8]) -> TriggerConfig {
     let inner_deadzone = u8_255_to_pct(curve_src[1]).min(99);
     let outer_deadzone = u8_255_to_pct(curve_src[6]).max(inner_deadzone + 1).clamp(1, 100);
     let p0 = CurvePoint {
@@ -642,31 +825,11 @@ fn decode_trigger(
         ]
     };
 
-    let mode = if auto_src[0] == 1 {
-        TriggerMode::HairTrigger
-    } else {
-        TriggerMode::Analog
-    };
-    let hair_trigger_point = if (1..=100).contains(&auto_src[9]) {
-        auto_src[9]
-    } else {
-        15
-    };
-    let vibration_mode = wire_to_trig_vib(gear_src[0]);
-    let vibration_strength = if vibration_mode == TriggerVibrationMode::Off {
-        0
-    } else {
-        gear_src[12].min(100)
-    };
-
     TriggerConfig {
-        mode,
         inner_deadzone,
         outer_deadzone,
-        hair_trigger_point,
-        vibration_mode,
-        vibration_strength,
         curve,
+        force_feedback: decode_force_feedback(force_src),
     }
 }
 
@@ -679,8 +842,10 @@ fn hw_to_sens(hw: u8) -> u8 {
     ((hw.clamp(1, 127) as u16 * 200) / 127).clamp(1, 200) as u8
 }
 
+/// Motion mapping [137..145]:
+/// `[MapType, EnableKey0, EnableType, DeadZone, Sens, Sens, UseMode, EnableKey1]`.
+/// `EnableKey1` (a second activation key) is kept as read.
 fn encode_motion(gyro: &GyroConfig, dst: &mut [u8], curve_dst: &mut [u8]) {
-    dst.fill(0);
     dst[0] = match gyro.output_mode {
         GyroOutputMode::Off => 0,
         GyroOutputMode::LeftStick => 1,
@@ -704,8 +869,7 @@ fn encode_motion(gyro: &GyroConfig, dst: &mut [u8], curve_dst: &mut [u8]) {
     dst[3] = gyro.deadzone;
     dst[4] = sens_to_hw(gyro.sensitivity_x);
     dst[5] = sens_to_hw(gyro.sensitivity_y);
-    dst[6] = u8::from(gyro.output_mode != GyroOutputMode::Off);
-    dst[7] = 255;
+    dst[6] = u8::from(gyro.racing_mode);
 
     let (p0, p1) = if gyro.curve.len() == 3 {
         (gyro.curve[1], gyro.curve[1])
@@ -791,24 +955,30 @@ fn decode_motion(src: &[u8], curve_src: &[u8]) -> GyroConfig {
         invert_x: false,
         invert_y: false,
         curve,
+        racing_mode: src[6] == 1,
     }
 }
 
+/// Grip rumble [145..154] (`ParseVibrationConfigToArray`):
+/// `[Main, L.Enable, L.Min, L.Max, L.Scale, R.Enable, R.Min, R.Max, R.Scale]`, where the
+/// switches are `0` = on and `255` = off. Min/Max PWM bounds are kept as read.
 fn encode_rumble_motors(rumble: &RumbleConfig, dst: &mut [u8]) {
-    let any_on = rumble.grip_left > 0 || rumble.grip_right > 0;
-    dst[0] = u8::from(!any_on);
+    let switch = |on: bool| if on { 0 } else { 255 };
+    dst[0] = switch(rumble.grip_left > 0 || rumble.grip_right > 0);
+    dst[1] = switch(rumble.grip_left > 0);
     dst[4] = rumble.grip_left;
+    dst[5] = switch(rumble.grip_right > 0);
     dst[8] = rumble.grip_right;
 }
 
 fn decode_rumble(motor_src: &[u8], trig_motor_src: &[u8]) -> RumbleConfig {
     let grip_main_off = motor_src[0] != 0;
-    let grip_left = if grip_main_off {
+    let grip_left = if grip_main_off || motor_src[1] != 0 {
         0
     } else {
         motor_src[4].min(100)
     };
-    let grip_right = if grip_main_off {
+    let grip_right = if grip_main_off || motor_src[5] != 0 {
         0
     } else {
         motor_src[8].min(100)
@@ -892,12 +1062,39 @@ fn encode_new_led(lighting: &LightingConfig, dst: &mut [u8], preserve_hdr: bool)
     dst[5] = lighting.speed;
     dst[6] = lighting.brightness;
     dst[8] = led_mode_to_wire(lighting.mode);
+
+    // Mirrors Space Station's `ControllerDataMapper.ConvertLedConfigToBean`:
+    // - `Close` (off) paints every active LED black with LoopEnd 0 and LoopTime 1. Mode 6
+    //   alone is not enough: the controller keeps showing the stored colours.
+    // - `On` (static) also uses LoopEnd 0.
+    // - Only the first `RgbNum` units of each group are real LEDs; the rest are left as-is.
+    let color = match lighting.mode {
+        LedMode::Off => {
+            dst[2] = 0; // ClickFeedback
+            dst[4] = 0; // LoopEnd
+            dst[5] = 1; // LoopTime
+            RgbColor { r: 0, g: 0, b: 0 }
+        }
+        LedMode::Static => {
+            dst[4] = 0;
+            lighting.color
+        }
+        LedMode::Breathing | LedMode::Rainbow | LedMode::Reactive => {
+            // If the slot was previously saved as Off/Static (which zeroes LoopEnd), restore the
+            // animated LoopEnd default so effects actually animate again.
+            if dst[4] == 0 {
+                dst[4] = 5;
+            }
+            lighting.color
+        }
+    };
+    let units = usize::from(dst[7]).clamp(1, 10);
     for group in 0..16 {
-        for unit in 0..10 {
+        for unit in 0..units {
             let off = 20 + (group * 10 + unit) * 3;
-            dst[off] = lighting.color.r;
-            dst[off + 1] = lighting.color.g;
-            dst[off + 2] = lighting.color.b;
+            dst[off] = color.r;
+            dst[off + 1] = color.g;
+            dst[off + 2] = color.b;
         }
     }
 }
@@ -927,7 +1124,7 @@ fn encode_macros(
     let count = macros.definitions.len();
     if count > 5 {
         return Err(Error::Validation(format!(
-            "Vader 4 Pro V3.1 flash supports at most 5 macros; profile defines {count}"
+            "onboard flash supports at most 5 macros; profile defines {count}"
         )));
     }
     if count == 0 {
@@ -936,38 +1133,47 @@ fn encode_macros(
         return Ok(());
     }
 
-    // Flatten each macro's steps into (delay_ticks, key_id, state) entries
+    // Flatten each macro into (timestamp_ticks, key_id, event) actions. As in Space Station's
+    // `ParseMacroConfigToArray`, the timestamp is a running total (`t += duration / 10 ms`).
     let mut encoded_macros: Vec<(u8, u8, Vec<(u16, u8, u8)>)> = Vec::with_capacity(count);
+    let mut total_actions = 0usize;
     for (idx, def) in macros.definitions.iter().enumerate() {
         let mut steps = Vec::new();
-        let mut pending_ms: u32 = 0;
+        let mut elapsed_ms: u32 = 0;
         for step in &def.steps {
-            match step {
+            let (button, event) = match step {
                 MacroStep::WaitMs { ms } => {
-                    pending_ms = pending_ms.saturating_add(*ms);
+                    elapsed_ms = elapsed_ms.saturating_add(*ms);
+                    continue;
                 }
-                MacroStep::Press { button } => {
-                    let ticks = ((pending_ms + MACRO_TICK_MS / 2) / MACRO_TICK_MS)
-                        .min(u16::MAX as u32) as u16;
-                    pending_ms = 0;
-                    steps.push((ticks, button_to_key_id(*button), 1));
-                }
-                MacroStep::Release { button } => {
-                    let ticks = ((pending_ms + MACRO_TICK_MS / 2) / MACRO_TICK_MS)
-                        .min(u16::MAX as u32) as u16;
-                    pending_ms = 0;
-                    steps.push((ticks, button_to_key_id(*button), 0));
-                }
+                MacroStep::Press { button } => (button, 1),
+                MacroStep::Release { button } => (button, 0),
+            };
+            let ticks = (elapsed_ms + MACRO_TICK_MS / 2) / MACRO_TICK_MS;
+            if ticks > u32::from(u16::MAX) {
+                return Err(Error::Validation(format!(
+                    "macro {} is longer than {} ms",
+                    def.id,
+                    u32::from(u16::MAX) * MACRO_TICK_MS
+                )));
             }
+            steps.push((ticks as u16, button_to_key_id(*button), event));
         }
+        total_actions += steps.len();
         let trigger_btn = macro_trigger_btn.get(&def.id).copied().unwrap_or(255);
+        // `MacroEnableType`: None 0, Once 1, Press 2 (repeat while held), Click 3 (toggle)
         let trigger_type = match def.trigger_mode {
-            MacroTriggerMode::Once => 0,
-            MacroTriggerMode::HoldLoop => 1,
-            MacroTriggerMode::ToggleLoop => 2,
+            MacroTriggerMode::Once => 1,
+            MacroTriggerMode::HoldLoop => 2,
+            MacroTriggerMode::ToggleLoop => 3,
         };
         encoded_macros.push((trigger_btn, trigger_type, steps));
         repeat_dst[idx] = 3;
+    }
+    if total_actions > MAX_MACRO_ACTIONS {
+        return Err(Error::Validation(format!(
+            "macros contain {total_actions} press/release actions; the controller allows at most {MAX_MACRO_ACTIONS} in total"
+        )));
     }
 
     dst[0] = count as u8;
@@ -1024,7 +1230,7 @@ fn decode_macros(src: &[u8]) -> MacrosConfig {
         if start + 4 > src.len() {
             continue;
         }
-        let step_count_declared = src[start + 1] as usize;
+        let step_count_declared = usize::from(u16::from_le_bytes([src[start + 1], src[start + 2]]));
         let max_end = if i + 1 < count {
             (6 + (src[2 + i] as usize) * 4).min(src.len())
         } else {
@@ -1037,16 +1243,18 @@ fn decode_macros(src: &[u8]) -> MacrosConfig {
         }
 
         let trigger_mode = match src[start + 3] {
-            1 => MacroTriggerMode::HoldLoop,
-            2 => MacroTriggerMode::ToggleLoop,
+            2 => MacroTriggerMode::HoldLoop,
+            3 => MacroTriggerMode::ToggleLoop,
             _ => MacroTriggerMode::Once,
         };
 
         let mut steps = Vec::new();
+        let mut prev_ticks: u32 = 0;
         for s in 0..step_count {
             let p = start + 4 + s * 4;
-            let ticks = u16::from_le_bytes([src[p], src[p + 1]]) as u32;
-            let ms = ticks * MACRO_TICK_MS;
+            let ticks = u32::from(u16::from_le_bytes([src[p], src[p + 1]]));
+            let ms = ticks.saturating_sub(prev_ticks) * MACRO_TICK_MS;
+            prev_ticks = prev_ticks.max(ticks);
             if ms > 0 {
                 steps.push(MacroStep::WaitMs {
                     ms: ms.min(60_000),
@@ -1103,8 +1311,8 @@ mod tests {
         let raw = codec.encode_profile(&profile).expect("encode example");
         let decoded = codec.decode_profile(&raw).expect("decode example");
 
-        // Name truncates to 8 UTF-16LE chars in V3.1 16-byte header
-        assert_eq!(decoded.name, "Default");
+        // Name truncates to the 10 UTF-16 units the controller stores
+        assert_eq!(decoded.name, "Default Co");
         assert!(decoded.buttons.mappings.iter().any(|m| {
             m.physical == PhysicalButton::M1
                 && m.action == ButtonAction::GamepadButton {
@@ -1114,8 +1322,13 @@ mod tests {
         assert!(decoded.buttons.mappings.iter().any(|m| {
             m.physical == PhysicalButton::Z && m.action == ButtonAction::Macro { id: 1 }
         }));
-        assert_eq!(decoded.triggers.right.mode, TriggerMode::HairTrigger);
-        assert_eq!(decoded.triggers.right.hair_trigger_point, 10);
+        assert_eq!(
+            decoded.triggers.right.force_feedback,
+            ForceFeedback::Race {
+                start: 0,
+                resistance: 30
+            }
+        );
         assert_eq!(decoded.macros.definitions.len(), 1);
         // WaitMs(45) rounds to 5 ticks * 10ms = 50ms
         assert_eq!(
@@ -1137,10 +1350,7 @@ mod tests {
         let profile = Profile {
             schema_version: 1,
             name: "FPSPro1".into(),
-            basic: BasicConfig {
-                dpad_8way: false,
-                ..BasicConfig::default()
-            },
+            basic: BasicConfig::default(),
             buttons: ButtonsConfig {
                 mappings: vec![
                     ButtonMapping {
@@ -1151,6 +1361,7 @@ mod tests {
                         turbo: Some(TurboConfig {
                             enabled: true,
                             rate_hz: 15,
+                            mode: TurboMode::Toggle,
                         }),
                     },
                     ButtonMapping {
@@ -1188,16 +1399,22 @@ mod tests {
             },
             triggers: TriggersConfig {
                 left: TriggerConfig {
-                    mode: TriggerMode::HairTrigger,
-                    hair_trigger_point: 12,
-                    vibration_mode: TriggerVibrationMode::SyncGrip,
-                    vibration_strength: 65,
+                    force_feedback: ForceFeedback::Sniper {
+                        start: 0,
+                        press_level: 1,
+                        vibration_level: 50,
+                        vibration_frequency: 15,
+                        match_start: 1,
+                    },
                     ..TriggerConfig::default()
                 },
                 right: TriggerConfig {
-                    mode: TriggerMode::Analog,
-                    vibration_mode: TriggerVibrationMode::Independent,
-                    vibration_strength: 80,
+                    force_feedback: ForceFeedback::Recoil {
+                        start: 50,
+                        end: 30,
+                        resistance: 1,
+                        match_start: 1,
+                    },
                     curve: vec![
                         CurvePoint { x: 0, y: 0 },
                         CurvePoint { x: 25, y: 45 },
@@ -1255,6 +1472,7 @@ mod tests {
                     CurvePoint { x: 80, y: 90 },
                     CurvePoint { x: 100, y: 100 },
                 ],
+                racing_mode: true,
             },
             lighting: LightingConfig {
                 mode: LedMode::Breathing,
@@ -1279,22 +1497,21 @@ mod tests {
         let decoded = codec.decode_profile(&raw).expect("decode custom");
 
         assert_eq!(decoded.name, "FPSPro1");
-        assert!(!decoded.basic.dpad_8way);
         assert_eq!(decoded.buttons.mappings.len(), 4);
         assert_eq!(decoded.sticks.left.inner_deadzone, 5);
         assert_eq!(decoded.sticks.left.outer_deadzone, 95);
         assert_eq!(decoded.sticks.left.anti_deadzone, 0);
         assert_eq!(decoded.sticks.left.circularity, CircularityMode::Square);
-        assert_eq!(decoded.triggers.left.mode, TriggerMode::HairTrigger);
+        assert_eq!(decoded.buttons, profile.buttons);
         assert_eq!(
-            decoded.triggers.left.vibration_mode,
-            TriggerVibrationMode::SyncGrip
+            decoded.triggers.left.force_feedback,
+            profile.triggers.left.force_feedback
         );
-        assert_eq!(decoded.triggers.left.vibration_strength, 65);
         assert_eq!(
-            decoded.triggers.right.vibration_mode,
-            TriggerVibrationMode::Independent
+            decoded.triggers.right.force_feedback,
+            profile.triggers.right.force_feedback
         );
+        assert!(decoded.gyro.racing_mode);
         assert_eq!(decoded.macros.definitions, profile.macros.definitions);
         assert_eq!(decoded.gyro.output_mode, GyroOutputMode::RightStick);
         assert_eq!(
@@ -1307,6 +1524,360 @@ mod tests {
         assert!((decoded.gyro.sensitivity_y as i16 - 90).abs() <= 2);
         assert_eq!(decoded.lighting, profile.lighting);
         assert_eq!(decoded.rumble, profile.rumble);
+    }
+
+    /// Builds a V3.0 (Apex 4) 790-byte slot from the default encoding, with the header
+    /// bytes observed on live Apex 4 hardware (`[0, 3, 77]`).
+    fn apex4_v30_base() -> RawFlashBlob {
+        let full = Vader4Codec
+            .encode_profile(&Profile::default())
+            .expect("encode default");
+        let mut bytes = full.bytes[..V30_CONFIG_LEN].to_vec();
+        bytes[0..3].copy_from_slice(&[0, 3, 77]);
+        RawFlashBlob::with_led(bytes, full.led_bytes.expect("led"))
+    }
+
+    #[test]
+    fn v30_apex4_slot_decodes_and_reencodes_at_790_bytes() {
+        let codec = Vader4Codec;
+        let base = apex4_v30_base();
+        assert!(base.is_v30());
+
+        let decoded = codec.decode_profile(&base).expect("decode V3.0 slot");
+        assert_eq!(decoded.buttons, Profile::default().buttons);
+
+        let mut edited = decoded.clone();
+        edited.name = "Apex".into();
+        let updated = codec
+            .encode_profile_onto(&edited, Some(&base))
+            .expect("encode onto V3.0 base");
+        assert_eq!(updated.bytes.len(), V30_CONFIG_LEN);
+        assert_eq!(&updated.bytes[0..3], &[0, 3, 77]);
+        assert_eq!(codec.decode_profile(&updated).expect("re-decode").name, "Apex");
+    }
+
+    /// Live Apex 4 factory "racing" slot (790 B config + 500 B LED), which uses trigger
+    /// mode 3, per-LED colours and explicit M1–M4 self-mappings the model does not represent.
+    fn apex4_racing_slot() -> RawFlashBlob {
+        let hex: String = include_str!("testdata/apex4_slot4_racing.hex")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect();
+        RawFlashBlob::from_archive_bytes(&bytes).expect("archive")
+    }
+
+    fn changed_offsets(a: &[u8], b: &[u8]) -> Vec<usize> {
+        assert_eq!(a.len(), b.len());
+        (0..a.len()).filter(|&i| a[i] != b[i]).collect()
+    }
+
+    #[test]
+    fn unchanged_profile_reencodes_byte_identical() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let profile = codec.decode_profile(&base).expect("decode");
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+        assert_eq!(out, base);
+    }
+
+    #[test]
+    fn rename_only_touches_name_bytes() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut profile = codec.decode_profile(&base).expect("decode");
+        profile.name = "ApexTest".into();
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+
+        let changed = changed_offsets(&base.bytes, &out.bytes);
+        assert!(!changed.is_empty());
+        assert!(changed.iter().all(|i| (770..786).contains(i)), "{changed:?}");
+        assert_eq!(out.led_bytes, base.led_bytes);
+    }
+
+    #[test]
+    fn lights_off_only_touches_new_led_block() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut profile = codec.decode_profile(&base).expect("decode");
+        profile.lighting.mode = LedMode::Off;
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+
+        // Config bytes (including the legacy LED block [3..13]) stay untouched.
+        assert_eq!(out.bytes, base.bytes);
+
+        // Byte pattern Space Station writes for `Close`, verified to turn an Apex 4's lights off.
+        let led = out.led_bytes.as_ref().expect("led");
+        let base_led = base.led_bytes.as_ref().expect("base led");
+        assert_eq!(led[8], 6, "LedMode = Close");
+        assert_eq!(led[4], 0, "LoopEnd");
+        assert_eq!(led[5], 1, "LoopTime");
+        let rgb_num = usize::from(led[7]);
+        for group in 0..16 {
+            for unit in 0..10 {
+                let off = 20 + (group * 10 + unit) * 3;
+                if unit < rgb_num {
+                    assert_eq!(&led[off..off + 3], &[0, 0, 0], "group {group} unit {unit}");
+                } else {
+                    assert_eq!(&led[off..off + 3], &base_led[off..off + 3], "unused unit kept");
+                }
+            }
+        }
+
+        // Re-encoding the decoded result is stable.
+        let decoded = codec.decode_profile(&out).expect("decode off");
+        assert_eq!(decoded.lighting.mode, LedMode::Off);
+        assert_eq!(codec.encode_profile_onto(&decoded, Some(&out)).expect("re-encode"), out);
+    }
+
+    #[test]
+    fn apex4_racing_slot_decodes_vendor_semantics() {
+        let profile = Vader4Codec.decode_profile(&apex4_racing_slot()).expect("decode");
+        assert_eq!(
+            profile.triggers.left.force_feedback,
+            ForceFeedback::Recoil {
+                start: 50,
+                end: 30,
+                resistance: 1,
+                match_start: 1
+            }
+        );
+        assert_eq!(
+            profile.triggers.right.force_feedback,
+            ForceFeedback::Sniper {
+                start: 0,
+                press_level: 1,
+                vibration_level: 50,
+                vibration_frequency: 15,
+                match_start: 1
+            }
+        );
+        // Factory keymap: only C -> L3 and Z -> R3; no phantom turbo on untouched keys.
+        assert!(profile.buttons.mappings.iter().all(|m| m.turbo.is_none()));
+        assert_eq!(profile.buttons.mappings.len(), 2);
+        // Factory grip rumble [0,0,60,160,60,0,80,160,60]
+        assert_eq!((profile.rumble.grip_left, profile.rumble.grip_right), (60, 60));
+        // Factory gyro: toggle on LT, FPS mode
+        assert!(!profile.gyro.racing_mode);
+        assert_eq!(
+            profile.gyro.activation,
+            GyroActivation::ToggleButton {
+                button: PhysicalButton::Lt
+            }
+        );
+    }
+
+    #[test]
+    fn force_feedback_change_only_touches_mode_and_params() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut profile = codec.decode_profile(&base).expect("decode");
+        profile.triggers.left.force_feedback = ForceFeedback::Race {
+            start: 10,
+            resistance: 40,
+        };
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+        let changed = changed_offsets(&base.bytes, &out.bytes);
+        assert!(
+            changed.iter().all(|&i| i == 185 || (195..200).contains(&i)),
+            "{changed:?}"
+        );
+        assert_eq!(out.bytes[185], 1, "AdapterTriggerType.Race");
+        assert_eq!(&out.bytes[195..200], &[10, 40, 0, 0, 0]);
+        // Bind settings (filter, scale, bind params) are kept as read.
+        assert_eq!(&out.bytes[187..194], &base.bytes[187..194]);
+    }
+
+    #[test]
+    fn vibration_force_feedback_writes_bind_params() {
+        let mut dst = [0u8; 20];
+        dst[2..9].copy_from_slice(&[10, 10, 100, 1, 255, 70, 0]);
+        encode_force_feedback(
+            &ForceFeedback::Vibration {
+                stroke: 20,
+                frequency: 30,
+            },
+            &mut dst,
+        );
+        assert_eq!(&dst[..4], &[5, 2, 10, 10]);
+        assert_eq!(&dst[4..9], &[20, 1, 1, 30, 0]);
+        assert_eq!(&dst[10..15], &[20, 30, 1, 90, 0]);
+        assert_eq!(
+            decode_force_feedback(&dst),
+            ForceFeedback::Vibration {
+                stroke: 20,
+                frequency: 30
+            }
+        );
+    }
+
+    #[test]
+    fn key_mapping_uses_vendor_byte_patterns() {
+        let buttons = ButtonsConfig {
+            mappings: vec![
+                ButtonMapping {
+                    physical: PhysicalButton::A,
+                    action: ButtonAction::Default,
+                    turbo: Some(TurboConfig {
+                        enabled: true,
+                        rate_hz: 12,
+                        mode: TurboMode::Toggle,
+                    }),
+                },
+                ButtonMapping {
+                    physical: PhysicalButton::M1,
+                    action: ButtonAction::GamepadButton {
+                        button: PhysicalButton::B,
+                    },
+                    turbo: None,
+                },
+                ButtonMapping {
+                    physical: PhysicalButton::M2,
+                    action: ButtonAction::Macro { id: 1 },
+                    turbo: None,
+                },
+                ButtonMapping {
+                    physical: PhysicalButton::Menu,
+                    action: ButtonAction::Disabled,
+                    turbo: None,
+                },
+            ],
+        };
+        let mut dst = [0u8; 96];
+        let mut macro_btn = std::collections::HashMap::new();
+        encode_key_mappings(&buttons, &mut dst, &mut macro_btn).expect("encode");
+        let key = |id: usize| &dst[id * 3..id * 3 + 3];
+        assert_eq!(key(4), &[4, 2, 12], "A: turbo toggle on itself");
+        assert_eq!(key(18), &[5, 0, 0], "M1 -> B");
+        assert_eq!(key(19), &[32, 255, 255], "M2 -> macro");
+        assert_eq!(key(24), &[254, 255, 255], "Menu suppressed");
+        assert_eq!(key(5), &[255, 255, 255], "untouched B is self-mapped");
+        assert_eq!(macro_btn.get(&1), Some(&19));
+    }
+
+    #[test]
+    fn macro_timestamps_are_running_totals() {
+        let macros = MacrosConfig {
+            definitions: vec![MacroDefinition {
+                id: 1,
+                name: "Macro 1".into(),
+                trigger_mode: MacroTriggerMode::HoldLoop,
+                steps: vec![
+                    MacroStep::Press {
+                        button: PhysicalButton::A,
+                    },
+                    MacroStep::WaitMs { ms: 50 },
+                    MacroStep::Release {
+                        button: PhysicalButton::A,
+                    },
+                    MacroStep::WaitMs { ms: 30 },
+                    MacroStep::Press {
+                        button: PhysicalButton::B,
+                    },
+                    MacroStep::WaitMs { ms: 20 },
+                    MacroStep::Release {
+                        button: PhysicalButton::B,
+                    },
+                ],
+            }],
+        };
+        let mut trigger = std::collections::HashMap::new();
+        trigger.insert(1u8, 18u8);
+        let mut dst = [0u8; 538];
+        let mut repeat = [0u8; 10];
+        encode_macros(&macros, &trigger, &mut dst, &mut repeat).expect("encode");
+        // header [count, 0, offsets...], macro header [key, count lo, count hi, type]
+        assert_eq!(&dst[..6], &[1, 0, 0, 0, 0, 0]);
+        assert_eq!(&dst[6..10], &[18, 4, 0, 2], "MacroEnableType.Press = 2");
+        let ticks: Vec<u16> = (0..4)
+            .map(|s| u16::from_le_bytes([dst[10 + s * 4], dst[11 + s * 4]]))
+            .collect();
+        assert_eq!(ticks, vec![0, 5, 8, 10]);
+        assert_eq!(decode_macros(&dst).definitions[0].steps, macros.definitions[0].steps);
+    }
+
+    #[test]
+    fn macro_action_budget_is_enforced() {
+        let step = MacroStep::Press {
+            button: PhysicalButton::A,
+        };
+        let macros = MacrosConfig {
+            definitions: vec![MacroDefinition {
+                id: 1,
+                name: "Too long".into(),
+                trigger_mode: MacroTriggerMode::Once,
+                steps: vec![step; MAX_MACRO_ACTIONS + 1],
+            }],
+        };
+        let mut dst = [0u8; 538];
+        let mut repeat = [0u8; 10];
+        let res = encode_macros(&macros, &Default::default(), &mut dst, &mut repeat);
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn grip_rumble_off_uses_255_switches() {
+        let mut dst = [0u8, 0, 60, 160, 60, 0, 80, 160, 60];
+        let rumble = RumbleConfig {
+            grip_left: 0,
+            grip_right: 40,
+            ..RumbleConfig::default()
+        };
+        encode_rumble_motors(&rumble, &mut dst);
+        assert_eq!(dst, [0, 255, 60, 160, 0, 0, 80, 160, 40]);
+        assert_eq!(decode_rumble(&dst, &[1u8; 29]).grip_left, 0);
+
+        let off = RumbleConfig {
+            grip_left: 0,
+            grip_right: 0,
+            ..RumbleConfig::default()
+        };
+        encode_rumble_motors(&off, &mut dst);
+        assert_eq!((dst[0], dst[1], dst[5]), (255, 255, 255));
+    }
+
+    #[test]
+    fn ten_character_names_roundtrip() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut profile = codec.decode_profile(&base).expect("decode");
+        profile.name = "Apex4Racer".into();
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+        assert_eq!(codec.decode_profile(&out).expect("decode").name, "Apex4Racer");
+        let changed = changed_offsets(&base.bytes, &out.bytes);
+        assert!(changed.iter().all(|i| (770..790).contains(i)), "{changed:?}");
+    }
+
+    #[test]
+    fn remapping_one_button_only_touches_that_key() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut profile = codec.decode_profile(&base).expect("decode");
+        profile.buttons.mappings.retain(|m| m.physical != PhysicalButton::M1);
+        profile.buttons.mappings.push(ButtonMapping {
+            physical: PhysicalButton::M1,
+            action: ButtonAction::GamepadButton {
+                button: PhysicalButton::A,
+            },
+            turbo: None,
+        });
+        let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
+
+        let m1 = 13 + 18 * 3;
+        let changed = changed_offsets(&base.bytes, &out.bytes);
+        assert!(changed.iter().all(|i| (m1..m1 + 3).contains(i)), "{changed:?}");
+        assert_eq!(out.bytes[m1], 4, "M1 -> A (key id 4)");
+    }
+
+    #[test]
+    fn v30_archive_roundtrips_through_file_format() {
+        let base = apex4_v30_base();
+        let archive = base.to_archive_bytes();
+        assert_eq!(archive.len(), V30_CONFIG_LEN + NEW_LED_LEN);
+        assert_eq!(RawFlashBlob::from_archive_bytes(&archive).expect("parse"), base);
     }
 
     #[test]
@@ -1324,7 +1895,8 @@ mod tests {
 
         assert_eq!(updated.bytes[225], 0x42);
         assert_eq!(updated.bytes[226], 0x99);
-        assert_eq!(updated.bytes[184], 0);
+        // LunpanMapping [183..185] is passed through like Space Station does
+        assert_eq!(&updated.bytes[183..185], &[0xAA, 0xAA]);
     }
 
     #[test]
@@ -1425,5 +1997,31 @@ mod tests {
         assert_eq!(profile.lighting.mode, LedMode::Rainbow);
         assert_eq!(profile.lighting.brightness, 50);
         assert_eq!(profile.lighting.speed, 16);
+    }
+
+    #[test]
+    fn switching_from_off_to_animated_restores_loop_end() {
+        let codec = Vader4Codec;
+        let base = apex4_racing_slot();
+        let mut off_profile = codec.decode_profile(&base).expect("decode");
+        off_profile.lighting.mode = LedMode::Off;
+        let off_blob = codec
+            .encode_profile_onto(&off_profile, Some(&base))
+            .expect("encode off");
+        assert_eq!(off_blob.led_bytes.as_ref().expect("led")[4], 0);
+
+        let mut anim_profile = codec.decode_profile(&off_blob).expect("decode off");
+        anim_profile.lighting.mode = LedMode::Rainbow;
+        anim_profile.lighting.color = RgbColor {
+            r: 0,
+            g: 180,
+            b: 255,
+        };
+        let anim_blob = codec
+            .encode_profile_onto(&anim_profile, Some(&off_blob))
+            .expect("encode rainbow");
+        let led = anim_blob.led_bytes.as_ref().expect("led");
+        assert_eq!(led[8], 1, "LedMode = Flow/Rainbow");
+        assert_eq!(led[4], 5, "LoopEnd restored from 0 for animated mode");
     }
 }

@@ -5,8 +5,11 @@ pub mod xinput;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use crate::model::{ConnectionMode, DeviceInfo, Slot};
-use crate::protocol::{CHUNK_DATA_LEN, GlobalSettings, RawFlashBlob};
+use crate::model::{ConnectionMode, ControllerModel, DeviceInfo, Profile, Slot};
+use crate::protocol::codec::{ProfileCodec, Vader4Codec};
+use crate::protocol::{
+    Apex4Settings, CHUNK_DATA_LEN, GlobalSettings, RawFlashBlob, V30_CONFIG_LEN,
+};
 use crate::{Error, Result};
 
 /// Hardware transport abstraction for wired USB and in-memory mock controllers.
@@ -17,12 +20,51 @@ pub trait ControllerTransport {
     fn save_flash(&mut self) -> Result<()>;
     fn set_active_slot(&mut self, slot: Slot) -> Result<()>;
 
+    /// Opt in to profile writes through the 2.4 GHz dongle (refused by default: the receiver
+    /// occasionally resets after a save, which can cut a following write short).
+    fn allow_wireless_writes(&mut self, _allow: bool) {}
+
     fn read_global_settings(&mut self) -> Result<Option<GlobalSettings>> {
         Ok(None)
     }
 
     fn write_global_settings(&mut self, _settings: &GlobalSettings) -> Result<()> {
         Ok(())
+    }
+
+    /// Applies a force-trigger effect live (Apex 4). Not stored in any profile slot.
+    fn set_trigger_effect(
+        &mut self,
+        _side: crate::model::TriggerSide,
+        _effect: &crate::model::LiveTriggerEffect,
+    ) -> Result<()> {
+        Err(Error::Transport(
+            "live trigger effects need a controller with force triggers (Apex 4)".into(),
+        ))
+    }
+
+    /// Uploads a screen image / animation (Apex 4) and commits it to the controller.
+    /// `progress(done, total)` is called after each acknowledged packet.
+    fn upload_screen_frames(
+        &mut self,
+        _frames: &[Vec<u8>],
+        _interval_ms: u32,
+        _progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<()> {
+        Err(Error::Transport(
+            "screen upload needs a controller with a screen (Apex 4)".into(),
+        ))
+    }
+
+    /// Apex 4 controller-wide settings; `None` on other models.
+    fn read_apex4_settings(&mut self) -> Result<Option<Apex4Settings>> {
+        Ok(None)
+    }
+
+    fn write_apex4_settings(&mut self, _settings: &Apex4Settings) -> Result<()> {
+        Err(Error::Transport(
+            "Apex 4 settings are not supported by this controller".into(),
+        ))
     }
 }
 
@@ -88,22 +130,43 @@ struct MockState {
     info: DeviceInfo,
     slots: HashMap<Slot, RawFlashBlob>,
     global_settings: GlobalSettings,
+    apex4_settings: Apex4Settings,
 }
 
-impl Default for MockTransport {
-    fn default() -> Self {
+impl MockTransport {
+    /// Creates an in-memory mock controller pre-populated with 4 default slots for `model`.
+    pub fn for_model(controller_model: ControllerModel) -> Self {
+        let caps = controller_model.capabilities();
+        let mut slots = HashMap::new();
+        if let Ok(mut blob) = Vader4Codec.encode_profile(&Profile::default()) {
+            if caps.v30_layout {
+                blob.bytes.truncate(V30_CONFIG_LEN);
+                blob.bytes[0..3].copy_from_slice(&[0, 3, 77]);
+            }
+            for n in 1..=4u8 {
+                if let Ok(slot) = Slot::try_from(n) {
+                    slots.insert(slot, blob.clone());
+                }
+            }
+        }
+        let serial = match controller_model {
+            ControllerModel::Apex4 => "MOCK_APEX4",
+            ControllerModel::Vader4Pro => "MOCK_VADER4",
+            ControllerModel::Unknown => "MOCK_FLYDIGI",
+        };
         Self {
             state: Arc::new(Mutex::new(MockState {
                 info: DeviceInfo {
-                    model: "Flydigi Vader 4 Pro (Mock)".into(),
+                    model: format!("{} (Mock)", caps.display_name),
+                    controller_model,
                     firmware_version: "0.0.0-mock".into(),
                     active_slot: Slot::Slot1,
                     mode: ConnectionMode::WiredXInput,
-                    serial: Some("MOCK_VADER4".into()),
+                    serial: Some(serial.into()),
                     vid: 0x045E,
                     pid: 0x028E,
                 },
-                slots: HashMap::new(),
+                slots,
                 global_settings: GlobalSettings {
                     keymap_enabled: true,
                     trigger_anti_jitter: true,
@@ -116,8 +179,19 @@ impl Default for MockTransport {
                     stick_rebounce_algorithm: true,
                     round_type: 1,
                 },
+                apex4_settings: Apex4Settings {
+                    sleep_timeout_min: 15,
+                    quick_switch_config: false,
+                    status_bar_always_on: Some(true),
+                },
             })),
         }
+    }
+}
+
+impl Default for MockTransport {
+    fn default() -> Self {
+        Self::for_model(ControllerModel::Vader4Pro)
     }
 }
 
@@ -152,13 +226,80 @@ impl ControllerTransport for MockTransport {
     }
 
     fn read_global_settings(&mut self) -> Result<Option<GlobalSettings>> {
-        Ok(Some(
-            self.state.lock().expect("mock lock").global_settings.clone(),
-        ))
+        let guard = self.state.lock().expect("mock lock");
+        if guard.info.capabilities().has_func_global_settings {
+            Ok(Some(guard.global_settings.clone()))
+        } else {
+            Ok(None)
+        }
     }
 
     fn write_global_settings(&mut self, settings: &GlobalSettings) -> Result<()> {
-        self.state.lock().expect("mock lock").global_settings = settings.clone();
+        let mut guard = self.state.lock().expect("mock lock");
+        if !guard.info.capabilities().has_func_global_settings {
+            return Err(Error::Transport(format!(
+                "global settings are not supported on {}",
+                guard.info.model
+            )));
+        }
+        guard.global_settings = settings.clone();
+        Ok(())
+    }
+
+    fn set_trigger_effect(
+        &mut self,
+        _side: crate::model::TriggerSide,
+        _effect: &crate::model::LiveTriggerEffect,
+    ) -> Result<()> {
+        let guard = self.state.lock().expect("mock lock");
+        if !guard.info.capabilities().has_force_feedback_triggers {
+            return Err(Error::Transport(format!(
+                "live trigger effects are not supported on {}",
+                guard.info.model
+            )));
+        }
+        Ok(())
+    }
+
+    fn upload_screen_frames(
+        &mut self,
+        frames: &[Vec<u8>],
+        interval_ms: u32,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<()> {
+        let guard = self.state.lock().expect("mock lock");
+        if !guard.info.capabilities().has_screen {
+            return Err(Error::Transport(format!(
+                "screen upload is not supported on {}",
+                guard.info.model
+            )));
+        }
+        drop(guard);
+        let plan = crate::protocol::screen::upload_plan(frames, interval_ms)?;
+        let total = plan.len();
+        progress(total, total);
+        Ok(())
+    }
+
+    fn read_apex4_settings(&mut self) -> Result<Option<Apex4Settings>> {
+        let guard = self.state.lock().expect("mock lock");
+        if guard.info.capabilities().has_apex4_settings {
+            Ok(Some(guard.apex4_settings))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn write_apex4_settings(&mut self, settings: &Apex4Settings) -> Result<()> {
+        settings.validate()?;
+        let mut guard = self.state.lock().expect("mock lock");
+        if !guard.info.capabilities().has_apex4_settings {
+            return Err(Error::Transport(format!(
+                "Apex 4 settings are not supported on {}",
+                guard.info.model
+            )));
+        }
+        guard.apex4_settings = *settings;
         Ok(())
     }
 }

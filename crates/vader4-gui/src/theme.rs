@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Margin, Rounding, Stroke, Vec2};
 
 pub const BG_DEEP: Color32 = Color32::from_rgb(13, 17, 23);
 pub const BG_PANEL: Color32 = Color32::from_rgb(17, 22, 31);
@@ -19,6 +19,7 @@ pub const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 pub const YELLOW: Color32 = Color32::from_rgb(250, 204, 21);
 
 pub fn apply_theme(ctx: &egui::Context) {
+    install_cjk_fallback_font(ctx);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(10.0, 6.0);
@@ -65,6 +66,32 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     style.visuals = visuals;
     ctx.set_style(style);
+}
+
+/// Adds a CJK font as fallback so profile names like "常规游戏配置" render.
+fn install_cjk_fallback_font(ctx: &egui::Context) {
+    const CANDIDATES: &[(&str, u32)] = &[
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 2),
+        ("/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc", 0),
+        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+        ("/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0),
+    ];
+    let mut fonts = FontDefinitions::default();
+    if let Some((bytes, index)) = CANDIDATES
+        .iter()
+        .find_map(|(path, idx)| std::fs::read(path).ok().map(|b| (b, *idx)))
+    {
+        let mut data = FontData::from_owned(bytes);
+        data.index = index;
+        fonts.font_data.insert("cjk".into(), data);
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push("cjk".into());
+        }
+    }
+    ctx.set_fonts(fonts);
 }
 
 pub fn card_frame() -> egui::Frame {
@@ -148,4 +175,23 @@ pub fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
         .show(ui, |ui| {
             ui.label(egui::RichText::new(text).color(color).size(11.5).strong());
         });
+}
+
+/// Renders a row of mutually exclusive pill buttons.
+pub fn segmented_pills<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        for (opt, label) in options {
+            let selected = *value == *opt;
+            if pill_button(ui, selected, label).clicked() && !selected {
+                *value = *opt;
+                changed = true;
+            }
+        }
+    });
+    changed
 }

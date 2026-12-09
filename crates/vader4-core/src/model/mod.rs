@@ -1,5 +1,6 @@
 pub mod basic;
 pub mod buttons;
+pub mod capabilities;
 pub mod gyro;
 pub mod lighting;
 pub mod macros;
@@ -13,12 +14,15 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
 
 pub use basic::BasicConfig;
-pub use buttons::{ButtonAction, ButtonMapping, ButtonsConfig, MouseButton, PhysicalButton, TurboConfig};
+pub use buttons::{
+    ButtonAction, ButtonMapping, ButtonsConfig, MouseButton, PhysicalButton, TurboConfig, TurboMode,
+};
+pub use capabilities::{ControllerCapabilities, ControllerModel};
 pub use gyro::{GyroActivation, GyroConfig, GyroOutputMode};
 pub use lighting::{LedMode, LightingConfig, RgbColor, RumbleConfig};
 pub use macros::{MacroDefinition, MacroStep, MacroTriggerMode, MacrosConfig};
 pub use sticks::{CircularityMode, CurvePoint, StickConfig, SticksConfig};
-pub use triggers::{TriggerConfig, TriggerMode, TriggerVibrationMode, TriggersConfig};
+pub use triggers::{ForceFeedback, LiveTriggerEffect, TriggerConfig, TriggerSide, TriggersConfig};
 
 /// Supported onboard profile slots (1..=4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,12 +67,14 @@ impl fmt::Display for Slot {
     }
 }
 
-/// Supported wired connection modes.
+/// Supported connection modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionMode {
     WiredXInput,
     WiredDInput,
+    /// Through Flydigi's 2.4 GHz receiver, which relays the wired XInput protocol.
+    WirelessDongle,
 }
 
 impl fmt::Display for ConnectionMode {
@@ -76,20 +82,30 @@ impl fmt::Display for ConnectionMode {
         match self {
             Self::WiredXInput => f.write_str("Wired XInput"),
             Self::WiredDInput => f.write_str("Wired DInput"),
+            Self::WirelessDongle => f.write_str("Wireless (2.4 GHz dongle)"),
         }
     }
 }
 
-/// Metadata queried from a connected Vader 4 Pro controller.
+/// Metadata queried from a connected Flydigi controller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub model: String,
+    #[serde(default)]
+    pub controller_model: ControllerModel,
     pub firmware_version: String,
     pub active_slot: Slot,
     pub mode: ConnectionMode,
     pub serial: Option<String>,
     pub vid: u16,
     pub pid: u16,
+}
+
+impl DeviceInfo {
+    /// Returns the hardware capability descriptor for this controller.
+    pub fn capabilities(&self) -> ControllerCapabilities {
+        self.controller_model.capabilities()
+    }
 }
 
 /// Complete representation of one Flydigi Vader 4 Pro onboard memory profile.

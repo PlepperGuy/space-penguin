@@ -2,10 +2,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use vader4_core::model::{ButtonAction, PhysicalButton, Profile};
+use clap::{Parser, Subcommand, ValueEnum};
+use vader4_core::model::{ButtonAction, LiveTriggerEffect, PhysicalButton, Profile, TriggerSide};
 use vader4_core::profile::{diff_profiles, load_from_path, save_to_path};
 use vader4_core::protocol::codec::{ProfileCodec, Vader4Codec};
+use vader4_core::protocol::screen_image as screen;
 use vader4_core::protocol::RawFlashBlob;
 use vader4_core::transport::usb::WiredUsbTransport;
 use vader4_core::transport::ControllerTransport;
@@ -15,11 +16,15 @@ use vader4_core::{Error, Result, Slot};
 #[command(
     name = "vader4ctl",
     version,
-    about = "Configure Flydigi Vader 4 Pro onboard memory over wired USB"
+    about = "Configure Flydigi Vader 4 Pro & Apex 4 onboard memory over wired USB or 2.4 GHz dongle"
 )]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+    /// Allow profile writes (apply, map, restore) through the 2.4 GHz wireless dongle.
+    /// Each write is verified by reading it back; the cable is the safer choice.
+    #[arg(long, global = true)]
+    wireless: bool,
 }
 
 #[derive(Subcommand)]
@@ -108,12 +113,38 @@ enum Commands {
         output: Option<PathBuf>,
     },
 
+    /// Apply a force-trigger effect live (Apex 4). Nothing is saved to a profile slot:
+    /// switching profiles or `vader4ctl trigger reset` restores the stored trigger settings.
+    ///
+    /// Values are the raw bytes Flydigi Space Station sends (0..=255).
+    /// Example: `vader4ctl trigger right race --stroke 40 --resistance 120`
+    Trigger {
+        #[command(subcommand)]
+        action: TriggerAction,
+    },
+
+    /// Apex 4 screen image / animation
+    Screen {
+        #[command(subcommand)]
+        action: ScreenAction,
+    },
+
     /// Read or update controller-wide hardware settings
+    ///
+    /// Apex 4: --sleep (0, 1, 5, 15, 60, 180 min; 0 = never), --quick-switch, --status-bar.
+    /// Vader 4 Pro: --polling-rate, --sleep, --stick-resolution, --anti-jitter, --auto-correct,
+    /// --rebounce.
     Global {
         #[arg(long, value_name = "HZ")]
         polling_rate: Option<u16>,
         #[arg(long, value_name = "MIN")]
         sleep: Option<u8>,
+        /// Apex 4: switch onboard profiles with a button combo
+        #[arg(long)]
+        quick_switch: Option<bool>,
+        /// Apex 4: keep the screen status bar always visible
+        #[arg(long)]
+        status_bar: Option<bool>,
         #[arg(long, value_name = "BITS")]
         stick_resolution: Option<u8>,
         #[arg(long)]
@@ -135,6 +166,200 @@ enum Commands {
     },
 }
 
+/// How an image is fitted onto the 160x80 screen.
+#[derive(Clone, Copy, ValueEnum)]
+enum FitArg {
+    /// Fill the screen, cropping the overflow (keeps aspect ratio)
+    Cover,
+    /// Show the whole image with black bars (keeps aspect ratio)
+    Contain,
+    /// Stretch to 160x80
+    Stretch,
+}
+
+impl From<FitArg> for screen::Fit {
+    fn from(f: FitArg) -> Self {
+        match f {
+            FitArg::Cover => Self::Cover,
+            FitArg::Contain => Self::Contain,
+            FitArg::Stretch => Self::Stretch,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum ScreenAction {
+    /// Upload a PNG/JPEG/GIF (fitted to 160x80, up to 35 frames) or a raw 25604-byte-frame .bin
+    ///
+    /// This writes to the controller's flash. Space Station's factory animation is
+    /// `Configs/Controller/k2/default/default_screen_image_84.bin`.
+    Upload {
+        path: PathBuf,
+        /// Frame interval for animations (100 ms steps, max 2500; default: from the GIF)
+        #[arg(long, value_name = "MS")]
+        interval_ms: Option<u32>,
+        #[arg(long, value_enum, default_value = "cover")]
+        fit: FitArg,
+        /// Also save what will be shown as a PNG (frames stacked vertically)
+        #[arg(long, value_name = "PNG")]
+        preview: Option<PathBuf>,
+        /// Prepare (and preview) only; do not upload
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TriggerAction {
+    /// Effect on the left trigger
+    Left {
+        #[command(subcommand)]
+        effect: EffectArg,
+    },
+    /// Effect on the right trigger
+    Right {
+        #[command(subcommand)]
+        effect: EffectArg,
+    },
+    /// Same effect on both triggers
+    Both {
+        #[command(subcommand)]
+        effect: EffectArg,
+    },
+    /// Restore the active profile's stored trigger settings (re-selects the active slot)
+    Reset,
+}
+
+#[derive(Subcommand)]
+enum EffectArg {
+    /// No resistance
+    Off,
+    /// Constant resistance from the stroke point
+    Race {
+        #[arg(long, default_value_t = 0)]
+        stroke: u8,
+        #[arg(long, default_value_t = 30)]
+        resistance: u8,
+        #[arg(long)]
+        match_stroke: bool,
+    },
+    /// Resistance with a vibrating click point
+    Sniper {
+        #[arg(long, default_value_t = 0)]
+        stroke: u8,
+        #[arg(long, default_value_t = 1)]
+        pressure: u8,
+        #[arg(long, default_value_t = 50)]
+        strength: u8,
+        #[arg(long, default_value_t = 15)]
+        frequency: u8,
+        #[arg(long)]
+        match_stroke: bool,
+    },
+    /// Resistance section that kicks back
+    Recoil {
+        #[arg(long, default_value_t = 50)]
+        stroke: u8,
+        #[arg(long, default_value_t = 30)]
+        recoil_stroke: u8,
+        #[arg(long, default_value_t = 1)]
+        strength: u8,
+        #[arg(long)]
+        match_stroke: bool,
+    },
+    /// Trigger locks at the stroke point
+    Lock {
+        #[arg(long, default_value_t = 50)]
+        stroke: u8,
+        #[arg(long, default_value_t = 1)]
+        strength: u8,
+        #[arg(long)]
+        match_stroke: bool,
+    },
+    /// Continuous trigger vibration
+    Vibration {
+        #[arg(long, default_value_t = 0)]
+        stroke: u8,
+        #[arg(long, default_value_t = 1)]
+        pressure: u8,
+        #[arg(long, default_value_t = 50)]
+        strength: u8,
+        #[arg(long, default_value_t = 15)]
+        frequency: u8,
+        #[arg(long)]
+        match_stroke: bool,
+    },
+}
+
+impl From<EffectArg> for LiveTriggerEffect {
+    fn from(e: EffectArg) -> Self {
+        match e {
+            EffectArg::Off => Self::Off,
+            EffectArg::Race {
+                stroke,
+                resistance,
+                match_stroke,
+            } => Self::Race {
+                stroke,
+                resistance,
+                match_stroke,
+            },
+            EffectArg::Sniper {
+                stroke,
+                pressure,
+                strength,
+                frequency,
+                match_stroke,
+            } => Self::Sniper {
+                stroke,
+                pressure,
+                strength,
+                frequency,
+                match_stroke,
+            },
+            EffectArg::Recoil {
+                stroke,
+                recoil_stroke,
+                strength,
+                match_stroke,
+            } => Self::Recoil {
+                stroke,
+                recoil_stroke,
+                strength,
+                match_stroke,
+            },
+            EffectArg::Lock {
+                stroke,
+                strength,
+                match_stroke,
+            } => Self::Lock {
+                stroke,
+                strength,
+                match_stroke,
+            },
+            EffectArg::Vibration {
+                stroke,
+                pressure,
+                strength,
+                frequency,
+                match_stroke,
+            } => Self::Vibration {
+                stroke,
+                pressure,
+                strength,
+                frequency,
+                match_stroke,
+            },
+        }
+    }
+}
+
+fn open_transport(wireless: bool) -> Result<WiredUsbTransport> {
+    let mut transport = WiredUsbTransport::open()?;
+    transport.allow_wireless_writes(wireless);
+    Ok(transport)
+}
+
 fn parse_slot(s: &str) -> std::result::Result<Slot, String> {
     let n: u8 = s
         .parse()
@@ -154,10 +379,12 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let wireless = cli.wireless;
     match cli.command {
         Commands::Info => {
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             let info = transport.device_info()?;
+            let caps = info.capabilities();
             println!("Model:    {}", info.model);
             println!("Firmware: {}", info.firmware_version);
             println!("Mode:     {}", info.mode);
@@ -166,7 +393,34 @@ fn run(cli: Cli) -> Result<()> {
                 println!("Serial:   {serial}");
             }
             println!("Slot:     {}", info.active_slot);
-            if let Some(gs) = transport.read_global_settings()? {
+            let mut features = vec![
+                if caps.v30_layout { "V3.0 (790B)" } else { "V3.1 (840B)" },
+                if caps.has_gyro { "gyro" } else { "no-gyro" },
+            ];
+            if caps.has_force_feedback_triggers {
+                features.push("force-triggers");
+            }
+            if caps.has_trigger_rumble {
+                features.push("trigger-rumble");
+            }
+            if caps.has_screen {
+                features.push("screen");
+            }
+            println!("Features: {}", features.join(", "));
+            if let Some(apex) = transport.read_apex4_settings()? {
+                let sleep_text = match apex.sleep_timeout_min {
+                    0 => "never".to_string(),
+                    m => format!("{m} min"),
+                };
+                let status_bar = match apex.status_bar_always_on {
+                    Some(v) => v.to_string(),
+                    None => "n/a (cable only)".to_string(),
+                };
+                println!(
+                    "Settings: sleep={sleep_text}, quick-switch={}, status-bar-always-on={status_bar}",
+                    apex.quick_switch_config
+                );
+            } else if let Some(gs) = transport.read_global_settings()? {
                 println!(
                     "Global:   {} Hz, {}s sleep ({} min), {}-bit sticks, sens {}, anti-jitter={}, auto-correct={}, round_type={}",
                     gs.polling_rate_hz,
@@ -212,7 +466,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Commands::Dump { slot, output, raw } => {
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             let blob = transport.read_raw_slot(slot)?;
             if let Some(raw_path) = raw {
                 let archive = blob.to_archive_bytes();
@@ -250,7 +504,7 @@ fn run(cli: Cli) -> Result<()> {
                 );
                 return Ok(());
             }
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             let existing = transport.read_raw_slot(slot)?;
             fs::create_dir_all(&backup_dir)?;
             let backup_file = backup_dir.join(format!("slot-{}.bin", slot.as_u8()));
@@ -264,7 +518,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Commands::Map { slot, mappings } => {
             let parsed = parse_quick_mappings(&mappings)?;
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             let raw = transport.read_raw_slot(slot)?;
             let mut profile = Vader4Codec.decode_profile(&raw)?;
             for (physical, action) in parsed {
@@ -290,14 +544,14 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Commands::Slot { slot } => {
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             transport.set_active_slot(slot)?;
             println!("Switched active onboard profile to {slot}");
             Ok(())
         }
         Commands::Backup { dir } => {
             fs::create_dir_all(&dir)?;
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             for idx in 1..=4 {
                 let slot = Slot::try_from(idx).map_err(Error::Validation)?;
                 let blob = transport.read_raw_slot(slot)?;
@@ -310,7 +564,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Restore { bin, slot } => {
             let bytes = fs::read(&bin)?;
             let blob = RawFlashBlob::from_archive_bytes(&bytes)?;
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
             transport.write_raw_slot(slot, &blob)?;
             transport.save_flash()?;
             println!("Restored {} to {slot}", bin.display());
@@ -333,15 +587,137 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Commands::Screen {
+            action:
+                ScreenAction::Upload {
+                    path,
+                    interval_ms,
+                    fit,
+                    preview,
+                    dry_run,
+                },
+        } => {
+            let prepared = screen::prepare(&path, fit.into(), interval_ms)?;
+            for note in &prepared.notes {
+                eprintln!("note: {note}");
+            }
+            let n = prepared.frames.len();
+            println!(
+                "Prepared {n} frame(s) of 160x80{}",
+                if n > 1 {
+                    format!(", {} ms per frame", prepared.interval_ms)
+                } else {
+                    String::new()
+                }
+            );
+            if let Some(out) = preview {
+                screen::write_preview(&prepared.frames, &out)?;
+                println!("Saved preview to {}", out.display());
+            }
+            if dry_run {
+                return Ok(());
+            }
+            let mut transport = open_transport(wireless)?;
+            let mut last_pct = usize::MAX;
+            transport.upload_screen_frames(
+                &prepared.frames,
+                prepared.interval_ms,
+                &mut |done, total| {
+                    let pct = done * 100 / total;
+                    if pct != last_pct {
+                        last_pct = pct;
+                        eprint!("\rUploading to controller: {pct:3}%");
+                    }
+                },
+            )?;
+            eprintln!();
+            println!("Screen image uploaded ({n} frame(s))");
+            Ok(())
+        }
+        Commands::Trigger { action } => {
+            let mut transport = open_transport(wireless)?;
+            let (sides, effect): (&[TriggerSide], EffectArg) = match action {
+                TriggerAction::Left { effect } => (&[TriggerSide::Left], effect),
+                TriggerAction::Right { effect } => (&[TriggerSide::Right], effect),
+                TriggerAction::Both { effect } => {
+                    (&[TriggerSide::Left, TriggerSide::Right], effect)
+                }
+                TriggerAction::Reset => {
+                    let slot = transport.device_info()?.active_slot;
+                    transport.set_active_slot(slot)?;
+                    println!("Restored the stored trigger settings of {slot}");
+                    return Ok(());
+                }
+            };
+            let effect = LiveTriggerEffect::from(effect);
+            for (i, s) in sides.iter().enumerate() {
+                if i > 0 {
+                    // Space Station waits 100 ms between left and right.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                transport.set_trigger_effect(*s, &effect)?;
+            }
+            println!("Applied live trigger effect {effect:?} (not saved to the profile)");
+            Ok(())
+        }
         Commands::Global {
             polling_rate,
             sleep,
+            quick_switch,
+            status_bar,
             stick_resolution,
             anti_jitter,
             auto_correct,
             rebounce,
         } => {
-            let mut transport = WiredUsbTransport::open()?;
+            let mut transport = open_transport(wireless)?;
+            if let Some(mut apex) = transport.read_apex4_settings()? {
+                let vader_only = [
+                    ("--polling-rate", polling_rate.is_some()),
+                    ("--stick-resolution", stick_resolution.is_some()),
+                    ("--anti-jitter", anti_jitter.is_some()),
+                    ("--auto-correct", auto_correct.is_some()),
+                    ("--rebounce", rebounce.is_some()),
+                ];
+                if let Some((flag, _)) = vader_only.iter().find(|(_, set)| *set) {
+                    return Err(Error::Validation(format!(
+                        "{flag} is not available on the Apex 4 (Space Station does not offer it); \
+                         supported: --sleep, --quick-switch, --status-bar"
+                    )));
+                }
+                let before = apex;
+                if let Some(min) = sleep {
+                    apex.sleep_timeout_min = min;
+                }
+                if let Some(v) = quick_switch {
+                    apex.quick_switch_config = v;
+                }
+                if let Some(v) = status_bar {
+                    apex.status_bar_always_on = Some(v);
+                }
+                if apex != before {
+                    transport.write_apex4_settings(&apex)?;
+                    println!("Updated Apex 4 settings:");
+                }
+                let sleep_text = match apex.sleep_timeout_min {
+                    0 => "never".to_string(),
+                    m => format!("{m} min"),
+                };
+                let status_bar = match apex.status_bar_always_on {
+                    Some(v) => v.to_string(),
+                    None => "n/a (needs the USB cable)".to_string(),
+                };
+                println!(
+                    "Sleep: {sleep_text} | Quick-switch profiles: {} | Status bar always on: {status_bar}",
+                    apex.quick_switch_config
+                );
+                return Ok(());
+            }
+            if quick_switch.is_some() || status_bar.is_some() {
+                return Err(Error::Validation(
+                    "--quick-switch and --status-bar are Apex 4 settings".into(),
+                ));
+            }
             let mut gs = transport.read_global_settings()?.ok_or_else(|| {
                 Error::Transport("controller did not return global settings".into())
             })?;

@@ -9,6 +9,8 @@ description = "Core profile schema, binary codec, and wired USB transport for Fl
 default = ["usb", "update"]
 usb = ["dep:hidapi", "dep:rusb"]
 update = ["dep:ureq", "dep:flate2", "dep:tar"]
+# PNG/JPEG/GIF -> Apex 4 screen frames
+images = ["dep:image"]
 
 [dependencies]
 thiserror.workspace = true
@@ -19,6 +21,7 @@ hidapi = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rusb = { version = "0.9", optional = true }

@@ -10,5 +10,5 @@ name = "vader4ctl"
 path = "src/main.rs"
 
 [dependencies]
-vader4-core = { path = "../vader4-core" }
+vader4-core = { path = "../vader4-core", features = ["images"] }
 clap.workspace = true

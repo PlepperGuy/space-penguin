@@ -6,12 +6,14 @@ use hidapi::{DeviceInfo as HidDeviceInfo, HidApi, HidDevice};
 #[cfg(target_os = "linux")]
 use super::xinput::XInputSession;
 use super::{ControllerTransport, encode_global_setting_codes, reassemble_chunks};
-use crate::model::{ConnectionMode, DeviceInfo, Slot};
+use crate::model::{ConnectionMode, ControllerModel, DeviceInfo, Slot};
 use crate::protocol::frame::{self, dinput};
 use crate::protocol::{
+    Apex4Settings,
     CHUNK_DATA_LEN, DINPUT_VENDOR_INTERFACE_INDEX, GlobalSettings, NEW_LED_LEN, NEW_LED_PACKAGES,
     PID_XINPUT, RESPONSE_LEN, RawFlashBlob, V31_CONFIG_READ_LEN, V31_CONFIG_WRITE_LEN,
-    V31_READ_PACKAGES, V31_WRITE_PACKAGES, VID_XINPUT, is_dinput_vid_pid, is_vader4_device_id,
+    V31_READ_PACKAGES, V31_WRITE_PACKAGES, VID_XINPUT, is_apex4_device_id, is_dinput_vid_pid,
+    is_vader4_device_id,
 };
 use crate::{Error, Result};
 
@@ -47,6 +49,7 @@ impl WiredUsbTransport {
                 device,
                 info: DeviceInfo {
                     model: "Flydigi Vader 4 Pro".to_string(),
+                    controller_model: ControllerModel::Vader4Pro,
                     firmware_version: "unknown".to_string(),
                     active_slot: Slot::Slot1,
                     mode,
@@ -140,6 +143,55 @@ impl ControllerTransport for WiredUsbTransport {
             WiredUsbBackend::XInput(t) => t.write_global_settings(settings),
         }
     }
+
+    fn set_trigger_effect(
+        &mut self,
+        side: crate::model::TriggerSide,
+        effect: &crate::model::LiveTriggerEffect,
+    ) -> Result<()> {
+        match &mut self.backend {
+            WiredUsbBackend::DInput(t) => t.set_trigger_effect(side, effect),
+            #[cfg(target_os = "linux")]
+            WiredUsbBackend::XInput(t) => t.set_trigger_effect(side, effect),
+        }
+    }
+
+    fn allow_wireless_writes(&mut self, allow: bool) {
+        match &mut self.backend {
+            WiredUsbBackend::DInput(t) => t.allow_wireless_writes(allow),
+            #[cfg(target_os = "linux")]
+            WiredUsbBackend::XInput(t) => t.allow_wireless_writes(allow),
+        }
+    }
+
+    fn upload_screen_frames(
+        &mut self,
+        frames: &[Vec<u8>],
+        interval_ms: u32,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<()> {
+        match &mut self.backend {
+            WiredUsbBackend::DInput(t) => t.upload_screen_frames(frames, interval_ms, progress),
+            #[cfg(target_os = "linux")]
+            WiredUsbBackend::XInput(t) => t.upload_screen_frames(frames, interval_ms, progress),
+        }
+    }
+
+    fn read_apex4_settings(&mut self) -> Result<Option<Apex4Settings>> {
+        match &mut self.backend {
+            WiredUsbBackend::DInput(t) => t.read_apex4_settings(),
+            #[cfg(target_os = "linux")]
+            WiredUsbBackend::XInput(t) => t.read_apex4_settings(),
+        }
+    }
+
+    fn write_apex4_settings(&mut self, settings: &Apex4Settings) -> Result<()> {
+        match &mut self.backend {
+            WiredUsbBackend::DInput(t) => t.write_apex4_settings(settings),
+            #[cfg(target_os = "linux")]
+            WiredUsbBackend::XInput(t) => t.write_apex4_settings(settings),
+        }
+    }
 }
 
 struct DInputHidTransport {
@@ -163,7 +215,13 @@ impl DInputHidTransport {
                     } = resp
                     {
                         self.info.firmware_version = firmware_version;
-                        if !is_vader4_device_id(device_id) {
+                        if is_apex4_device_id(device_id) {
+                            self.info.controller_model = ControllerModel::Apex4;
+                            self.info.model = format!("Flydigi Apex 4 (DeviceId {device_id})");
+                        } else if is_vader4_device_id(device_id) {
+                            self.info.controller_model = ControllerModel::Vader4Pro;
+                        } else {
+                            self.info.controller_model = ControllerModel::Unknown;
                             self.info.model =
                                 format!("Flydigi Controller (DeviceId {device_id})");
                         }

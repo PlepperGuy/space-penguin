@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
 use vader4_core::model::{
-    ButtonAction, ButtonMapping, CircularityMode, CurvePoint, LedMode, LightingConfig,
-    PhysicalButton, StickConfig, TriggerConfig, TriggerMode,
+    ButtonAction, ButtonMapping, CircularityMode, ControllerCapabilities, CurvePoint,
+    ForceFeedback, LedMode, LightingConfig, PhysicalButton, StickConfig, TriggerConfig,
 };
 
 use crate::theme::{
@@ -261,8 +261,12 @@ pub fn draw_stick_visualizer(ui: &mut egui::Ui, stick: &StickConfig) {
     painter.circle_filled(center, 3.0, ACCENT);
 }
 
-/// Visualizes trigger travel range, inner/outer deadzones, and hair-trigger actuation point.
-pub fn draw_trigger_visualizer(ui: &mut egui::Ui, trig: &TriggerConfig) {
+/// Visualizes trigger travel range, inner/outer deadzones, and force-feedback markers.
+pub fn draw_trigger_visualizer(
+    ui: &mut egui::Ui,
+    trig: &TriggerConfig,
+    caps: ControllerCapabilities,
+) {
     let size = Vec2::new(ui.available_width().max(180.0), 30.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(rect);
@@ -295,21 +299,52 @@ pub fn draw_trigger_visualizer(ui: &mut egui::Ui, trig: &TriggerConfig) {
         );
     }
 
-    // Hair trigger actuation line
-    if trig.mode == TriggerMode::HairTrigger {
-        let hair_x = x0 + inner_w * (trig.hair_trigger_point as f32 / 100.0);
-        painter.line_segment(
-            [Pos2::new(hair_x, rect.top() + 2.0), Pos2::new(hair_x, rect.bottom() - 2.0)],
-            Stroke::new(2.5_f32, YELLOW),
-        );
+    // Force-feedback zone markers (raw 0..=255 byte range)
+    let mut mode_label = None;
+    if caps.has_force_feedback_triggers {
+        let draw_mark = |byte: u8, color: Color32| {
+            let mx = x0 + inner_w * (byte as f32 / 255.0).clamp(0.0, 1.0);
+            painter.line_segment(
+                [Pos2::new(mx, rect.top() + 2.0), Pos2::new(mx, rect.bottom() - 2.0)],
+                Stroke::new(2.2_f32, color),
+            );
+        };
+        match trig.force_feedback {
+            ForceFeedback::Normal => {}
+            ForceFeedback::Race { start, .. } => {
+                draw_mark(start, YELLOW);
+                mode_label = Some(format!("Race @ {start}"));
+            }
+            ForceFeedback::Sniper { start, .. } => {
+                draw_mark(start, YELLOW);
+                mode_label = Some(format!("Sniper @ {start}"));
+            }
+            ForceFeedback::Recoil { start, end, .. } => {
+                draw_mark(start, YELLOW);
+                draw_mark(end, WARNING);
+                mode_label = Some(format!("Recoil {start}–{end}"));
+            }
+            ForceFeedback::Lock { start } => {
+                draw_mark(start, DANGER);
+                mode_label = Some(format!("Lock @ {start}"));
+            }
+            ForceFeedback::Vibration { stroke, .. } => {
+                draw_mark(stroke, SUCCESS);
+                mode_label = Some(format!("Vibration @ {stroke}"));
+            }
+        }
     }
 
-    let mode_txt = match trig.mode {
-        TriggerMode::Analog => format!(
+    let mode_txt = if let Some(ff) = mode_label {
+        format!(
+            "Active {}% – {}% · {ff}",
+            trig.inner_deadzone, trig.outer_deadzone
+        )
+    } else {
+        format!(
             "Active range: {}% – {}%",
             trig.inner_deadzone, trig.outer_deadzone
-        ),
-        TriggerMode::HairTrigger => format!("Hair Trigger @ {}%", trig.hair_trigger_point),
+        )
     };
     painter.text(
         rect.center(),
@@ -320,11 +355,13 @@ pub fn draw_trigger_visualizer(ui: &mut egui::Ui, trig: &TriggerConfig) {
     );
 }
 
-/// Interactive Flydigi Vader 4 Pro controller diagram. Clicking a button returns `Some(PhysicalButton)`.
+/// Interactive Flydigi controller diagram driven by [`ControllerCapabilities`].
+/// Clicking a button returns `Some(PhysicalButton)`.
 pub fn draw_controller_diagram(
     ui: &mut egui::Ui,
     mappings: &[ButtonMapping],
     selected: Option<PhysicalButton>,
+    caps: ControllerCapabilities,
 ) -> Option<PhysicalButton> {
     let mapped_set: HashSet<PhysicalButton> = mappings
         .iter()
@@ -333,7 +370,7 @@ pub fn draw_controller_diagram(
         .collect();
 
     let width = ui.available_width().clamp(340.0, 520.0);
-    let height = 225.0;
+    let height = if caps.back_button_count > 0 { 232.0 } else { 195.0 };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
 
@@ -341,12 +378,26 @@ pub fn draw_controller_diagram(
     painter.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, BORDER_SUBTLE));
 
     let cx = rect.center().x;
-    let cy = rect.top() + 92.0;
+    let cy = rect.top() + 94.0;
 
     // Stylized controller shell
     let body = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(280.0, 128.0));
     painter.rect_filled(body, Rounding::same(32.0), BG_ELEVATED);
     painter.rect_stroke(body, Rounding::same(32.0), Stroke::new(1.5_f32, BORDER_SUBTLE));
+
+    // Subtle onboard LCD screen bezel on models with a display (e.g. Apex 4)
+    if caps.has_screen {
+        let lcd = Rect::from_center_size(Pos2::new(cx, cy - 42.0), Vec2::new(54.0, 22.0));
+        painter.rect_filled(lcd, Rounding::same(4.0), BG_DEEP);
+        painter.rect_stroke(lcd, Rounding::same(4.0), Stroke::new(1.0_f32, ACCENT));
+        painter.text(
+            lcd.center(),
+            Align2::CENTER_CENTER,
+            "LCD",
+            FontId::proportional(8.5),
+            ACCENT,
+        );
+    }
 
     let mut clicked: Option<PhysicalButton> = None;
 
@@ -380,7 +431,7 @@ pub fn draw_controller_diagram(
             pos,
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional((r * 0.85).clamp(9.0, 12.0)),
+            FontId::proportional((r * 0.85).clamp(8.5, 12.0)),
             if is_selected || is_mapped {
                 Color32::WHITE
             } else {
@@ -390,10 +441,15 @@ pub fn draw_controller_diagram(
     };
 
     // Shoulder / Trigger row
-    draw_btn(Pos2::new(cx - 102.0, cy - 72.0), 13.0, "LT", PhysicalButton::Lt, TEXT_MUTED);
+    let trig_color = if caps.has_force_feedback_triggers {
+        WARNING
+    } else {
+        TEXT_MUTED
+    };
+    draw_btn(Pos2::new(cx - 102.0, cy - 72.0), 13.0, "LT", PhysicalButton::Lt, trig_color);
     draw_btn(Pos2::new(cx - 66.0, cy - 66.0), 13.0, "LB", PhysicalButton::Lb, TEXT_MUTED);
     draw_btn(Pos2::new(cx + 66.0, cy - 66.0), 13.0, "RB", PhysicalButton::Rb, TEXT_MUTED);
-    draw_btn(Pos2::new(cx + 102.0, cy - 72.0), 13.0, "RT", PhysicalButton::Rt, TEXT_MUTED);
+    draw_btn(Pos2::new(cx + 102.0, cy - 72.0), 13.0, "RT", PhysicalButton::Rt, trig_color);
 
     // Left stick & D-pad
     draw_btn(Pos2::new(cx - 86.0, cy - 16.0), 16.0, "LS", PhysicalButton::Ls, ACCENT);
@@ -402,12 +458,17 @@ pub fn draw_controller_diagram(
     draw_btn(Pos2::new(cx - 67.0, cy + 30.0), 9.0, "◀", PhysicalButton::DpadLeft, TEXT_PRIMARY);
     draw_btn(Pos2::new(cx - 37.0, cy + 30.0), 9.0, "▶", PhysicalButton::DpadRight, TEXT_PRIMARY);
 
-    // Center menu & C/Z extra face buttons
-    draw_btn(Pos2::new(cx - 24.0, cy - 22.0), 10.0, "SEL", PhysicalButton::Select, TEXT_MUTED);
-    draw_btn(Pos2::new(cx, cy - 6.0), 11.0, "HM", PhysicalButton::Home, ACCENT);
-    draw_btn(Pos2::new(cx + 24.0, cy - 22.0), 10.0, "ST", PhysicalButton::Start, TEXT_MUTED);
-    draw_btn(Pos2::new(cx - 15.0, cy + 28.0), 11.0, "C", PhysicalButton::C, WARNING);
-    draw_btn(Pos2::new(cx + 15.0, cy + 28.0), 11.0, "Z", PhysicalButton::Z, WARNING);
+    // Center menu & optional C/Z + Menu buttons
+    draw_btn(Pos2::new(cx - 24.0, cy - 18.0), 10.0, "SEL", PhysicalButton::Select, TEXT_MUTED);
+    draw_btn(Pos2::new(cx, cy - 4.0), 11.0, "HM", PhysicalButton::Home, ACCENT);
+    draw_btn(Pos2::new(cx + 24.0, cy - 18.0), 10.0, "ST", PhysicalButton::Start, TEXT_MUTED);
+    if caps.has_menu_button {
+        draw_btn(Pos2::new(cx, cy + 16.0), 9.5, "MN", PhysicalButton::Menu, TEXT_MUTED);
+    }
+    if caps.has_c_z_buttons {
+        draw_btn(Pos2::new(cx - 16.0, cy + 38.0), 10.5, "C", PhysicalButton::C, WARNING);
+        draw_btn(Pos2::new(cx + 16.0, cy + 38.0), 10.5, "Z", PhysicalButton::Z, WARNING);
+    }
 
     // Right stick & ABXY
     draw_btn(Pos2::new(cx + 48.0, cy + 26.0), 16.0, "RS", PhysicalButton::Rs, ACCENT);
@@ -416,19 +477,39 @@ pub fn draw_controller_diagram(
     draw_btn(Pos2::new(cx + 68.0, cy - 16.0), 11.0, "X", PhysicalButton::X, ACCENT);
     draw_btn(Pos2::new(cx + 88.0, cy + 2.0), 11.0, "A", PhysicalButton::A, SUCCESS);
 
-    // Rear paddles row
-    let paddle_y = rect.bottom() - 24.0;
-    painter.text(
-        Pos2::new(cx - 130.0, paddle_y),
-        Align2::RIGHT_CENTER,
-        "Rear:",
-        FontId::proportional(11.0),
-        TEXT_MUTED,
-    );
-    draw_btn(Pos2::new(cx - 90.0, paddle_y), 14.0, "M1", PhysicalButton::M1, ACCENT);
-    draw_btn(Pos2::new(cx - 32.0, paddle_y), 14.0, "M2", PhysicalButton::M2, ACCENT);
-    draw_btn(Pos2::new(cx + 32.0, paddle_y), 14.0, "M3", PhysicalButton::M3, ACCENT);
-    draw_btn(Pos2::new(cx + 90.0, paddle_y), 14.0, "M4", PhysicalButton::M4, ACCENT);
+    // Dynamic rear paddles row based on caps.back_button_count
+    let paddles = [
+        ("M1", PhysicalButton::M1),
+        ("M2", PhysicalButton::M2),
+        ("M3", PhysicalButton::M3),
+        ("M4", PhysicalButton::M4),
+    ];
+    let back_count = usize::from(caps.back_button_count).min(paddles.len());
+    if back_count > 0 {
+        let paddle_y = rect.bottom() - 24.0;
+        painter.text(
+            Pos2::new(cx - 130.0, paddle_y),
+            Align2::RIGHT_CENTER,
+            "Rear:",
+            FontId::proportional(11.0),
+            TEXT_MUTED,
+        );
+        let offsets: &[f32] = match back_count {
+            1 => &[0.0],
+            2 => &[-56.0, 56.0],
+            3 => &[-75.0, 0.0, 75.0],
+            _ => &[-90.0, -32.0, 32.0, 90.0],
+        };
+        for (idx, (label, btn)) in paddles.iter().take(back_count).enumerate() {
+            draw_btn(
+                Pos2::new(cx + offsets[idx], paddle_y),
+                14.0,
+                label,
+                *btn,
+                ACCENT,
+            );
+        }
+    }
 
     clicked
 }

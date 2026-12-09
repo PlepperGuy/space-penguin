@@ -14,6 +14,7 @@
 | `85` (`0x55`) | `F4` | Flydigi Vader 4 Pro | V3 / V3.1 (`830`–`840` B config, `500` B NewLED) |
 | `91` (`0x5B`) | `F4ACC` | Flydigi Vader 4 Pro (Assassin's Creed Edition) | V3 / V3.1 |
 | `105` (`0x69`) | `F4_JL` | Flydigi Vader 4 Pro Variant (`F4_JL`) | V3 / V3.1 |
+| `84` (`0x54`) | — | Flydigi Apex 4 | V3.0 (`790` B config, `500` B NewLED) — see §7 |
 
 Feature flags active on `F4` (`85`, `91`, `105`):
 - `ProtocolVersion = 3` (with V3.1 `PackLengthNewV31 = 83`, i.e., `84` ten-byte packages `0..=83` on read)
@@ -228,7 +229,7 @@ All multi-byte fields use little-endian byte order **except** `ConfigRandom` (`2
 | `145..154` | 9 | `Motor` (Rumble) | `[MainSwitch(0=on,1=off), L.Type, L.Min, L.Max, L.Scale, R.Type, R.Min, R.Max, R.Scale]` (factory `[0, 0, 94, 255, 50, 0, 125, 255, 50]`; `Min/Max` are PWM bounds, `Scale` is `0..=100%`) |
 | `154..183` | 29 | `TriggerMotor` | `[MainSwitch(0=on,1=off)]` + 4 × 7B: `L.LineGear`, `L.MicrGear`, `R.LineGear`, `R.MicrGear` (`[Type, Min, Max, Filter, Vibrlimit, Scale, TimeLimit]`; factory `LineGear [1,30,80,5,1,50,0]`, `MicrGear [255,40,120,5,0,50,0]`) |
 | `183..185` | 2 | `LunpanMapping` | `[Type, Rev]` |
-| `185..225` | 40 | `AutoTrigger` | L (`185..205`), R (`205..225`): `[Mode, Vib.Type, Vib.MinFilter, Vib.Scale, Vib.Params[5], MixedBorder, MixedParams[10]]` |
+| `185..225` | 40 | `AutoTrigger` (force trigger) | L (`185..205`), R (`205..225`): `[AdapterType, VibFlag, Bind.Filter, Bind.Scale, Bind.Param[5], MixedBorder, Param[10]]` — see §4.2 |
 | `225..227` | 2 | `ConfigRandom` | `u16` big-endian `(data[225] << 8) | data[226]` |
 | `227..230` | 3 | Reserved | `ConfigRevNum = 3` (`0xFF`) |
 | `230..768` | 538 | `MacroGPBean` | `[count (0..5), offset0..offset4, macro_0..macro_{n-1}]`, padded with `0xFF` |
@@ -242,10 +243,11 @@ All multi-byte fields use little-endian byte order **except** `ConfigRandom` (`2
 ### 4.1 `GamePadKey` Indices (`KeyMapping`, Bytes `13..109`)
 
 Each of the `32` physical key slots (`i = 0..31`) occupies `3` bytes (`[targetKeyId, turboType, turboRate]`):
+- Space Station writes: self `[FF, FF, FF]`, remap `[target, 0, 0]`, turbo `[target, EnableType, Freq]`, macro `[32, FF, FF]`, keyboard/host `[254, FF, FF]` (`MappingConfigParserV30.ParseKeyConfigToArray`). Factory slots hold `[FF, 0, 0]`.
 - `targetKeyId == 255 (0xFF)` (or `>= 32`, other than `32` / `254`): default self-mapping (`i -> i`).
 - `targetKeyId == 32 (0x20)`: trigger onboard hardware macro bound to physical key `i`.
 - `targetKeyId == 254 (0xFE)`: suppress native gamepad event (used when host software emulates keyboard/mouse output).
-- `turboType`: `0` / `1` = hold turbo, `2` = click/toggle turbo; `turboRate`: `0` = turbo disabled, `> 0` = turbo frequency.
+- Turbo only when `turboType` is `1` (Press / hold) or `2` (Click / toggle) and `turboRate` is `1..=254`; `[FF, FF, FF]` is a plain self-mapping, not turbo.
 
 Physical keys present on Vader 4 Pro (`KeyOwnSetsDic[85]`):
 
@@ -274,7 +276,14 @@ Physical keys present on Vader 4 Pro (`KeyOwnSetsDic[85]`):
 - Trigger curves (`123..137`) use full **`0..=255`** range (`0`..`255`, factory `[0, 0, 0, 0, 255, 255, 255]`).
 - Each curve header (`7` bytes in main config) is `[Type, Zero, Point0_X, Point0_Y, Point1_X, Point1_Y, End]`.
 - Extended `JoyMapping` extra block (`12` bytes per stick at `790..802` L, `802..814` R) stores `[Type, Points[9], RoundType, Edge]`, where factory `Points[9]` defaults to the sensitivity multiplier ramp `[50, 62, 75, 87, 100, 112, 125, 137, 150]`.
-- Trigger `AutoTrigger.Mode` (`185` L / `205` R): `0 = NONE`, `1 = TRAVEL`, `2 = VIBRATION`, `3 = BREAK`.
+- Force-trigger block (`185` L / `205` R), from `ControllerRepository.SaveTriggerAdapterConfig` and verified against Apex 4 factory slots. `AdapterTriggerType`: `0` Normal, `1` Race, `2` Sniper, `3` Recoil, `4` Lock, `5` Vibration. `[+1]` is `2` only for Vibration. Params at `[+10..+15]`:
+  - Normal `[0,0,0,0,0]`; Race `[Start, Resistance, 0, 0, 0]`; Sniper `[Start, PressLevel, VibLevel, VibFreq, MatchStart]`; Recoil `[Start, End, Resistance, 0, MatchStart]`; Lock `[Start, 255, 1, 0, 0]`; Vibration `[Stroke, Freq, 1, 90, 0]` with Bind.Param `[Stroke, 1, 1, Freq, 0]`.
+  - Bind (`[+2..+9]`, factory `[10, 10, 100, 1, 255, 70, 0]`), MixedBorder and `Param[5..10]` are never written by Space Station. (An older note in this file listed `NONE/TRAVEL/VIBRATION/BREAK`; that is wrong.)
+- Trigger curve Type byte (`123`, `130`) and stick `SensitivityType` (`109`, `116`: Default/Quick/Slow/Custom) are kept as read.
+- Grip rumble (`145..154`): `[Main, L.Enable, L.Min, L.Max, L.Scale, R.Enable, R.Min, R.Max, R.Scale]`, switches `0` = on, `255` = off. Apex 4 factory `[0,0,60,160,60,0,80,160,60]`.
+- Motion (`137..145`): `[MapType, EnableKey0, EnableType (Click 0 / Press 1), DeadZone, Sens, Sens, UseMode (FPS 0 / Racing 1), EnableKey1]`.
+- `LunpanMapping` (`183..185`) is copied through unchanged by Space Station.
+- Profile name: UTF-16LE in `770..790` (up to 10 units).
 
 ### 4.3 Gyro / Motion & Macro Record Encoding
 
@@ -286,7 +295,8 @@ Physical keys present on Vader 4 Pro (`KeyOwnSetsDic[85]`):
 - **Onboard Macros (`230..768`):**
   - Header (`6` bytes): `[count (1..=5), offset[0..5]]`. For macro `i`, data starts at relative offset `6 + offset[i] * 4` (`offset[0]` is `0`).
   - Per-macro header (`4` bytes): `[Btn (trigger key ID), Count_l, Count_h, TriggerType]`.
-  - Step entry (`4` bytes each): `[time_lo, time_hi, Btn (GamePadKey or 160..168 stick dir), State]`. (**Quirk 2:** check `* 8` decode vs `/ 10` encode against live firmware.)
+  - Step entry (`4` bytes each): `[time_lo, time_hi, Btn (GamePadKey or 160..168 stick dir), Event]`. **Time is a running total** in 10 ms ticks (`t += Duration / 10`, `ParseMacroConfigToArray`), not a per-step delay. `Event`: Release 0, Press 1, LeftJoystick 2, RightJoystick 3, Hold 5.
+  - Macro header `Type` is `MacroEnableType`: None 0, Once 1, Press 2 (repeat while held), Click 3 (toggle). Count is a little-endian `u16`. At most 128 actions across all macros.
 
 ---
 
@@ -331,3 +341,98 @@ Live wired XInput (`0x045E:0x028E`) reads across all 4 slots (`840`B config + `5
 2. **Macro Step Time Unit (`4B` entries in `230..768`) — VERIFIED ON LIVE ROUND-TRIP:** Onboard macros written at `10 ms` tick resolution (`50 ms` wait step encoded cleanly and read back identically via `vader4ctl dump` and `validate`).
 3. **`MotionCurve` Tail (`830..836`) — VERIFIED PRESENT:** Live hardware returns valid `0..=127` curve data at `[830..836]` (`[0, 63, 63, 127, 127, 127]`, `0xFF`-padded `836..840`), all within `84` ten-byte packages (`840` bytes). Both `vader4-core` transports transmit `84` chunks (`840`B) when encoding/writing full profiles.
 4. **`PackageLength` (`[2]`) & `RoundType` (`800`, `812`) — VERIFIED:** Live slots store `byte[2] = 83` or `84` while returning all `84` packages (`0..=83`). Factory `RoundType` is `0` (Radial) with `Edge = 0`; `2` represents Square/Rectangle. Also verified from live probing: XInput `GetAllFuncSetConfig` is subcommand **`80, 7`** (whereas `80, 4` returns all 4 slot `ConfigRandom` values).
+
+---
+
+## 7. Flydigi Apex 4 (V3.0 Layout) — Live Hardware Notes (`DeviceId=84`, `FW 6.8.3.7`)
+
+> Contributed by [@langerhans](https://github.com/langerhans) via static analysis of Flydigi Space Station `4.2.0.9` and live hardware verification on an Apex 4 (`FW 6.8.3.7`).
+
+Verified read-only over wired XInput on Linux:
+
+| Property | Value |
+|---|---|
+| USB VID / PID | `0x045E` / `0x028E` (same as Vader 4 Pro) |
+| USB Manufacturer / Product / Serial | `Flydigi` / `Flydigi APEX 4` / `Flydigi APEX 4` |
+| Endpoints | Interface `0`, `EP 0x05` Interrupt OUT, `EP 0x81` Interrupt IN (`64` B) |
+| `GamePadInfo` (`A5 10`) | Same framing; `[16] = 84`, `[24] CpuType = 2`, `[26]` motion = `2` |
+| Config read (`A5 21 <cfgId>`) | **`79`** packages (`0..=78`) = **`790` bytes** |
+| NewLED read (`A5 26 <cfgId>`) | `50` packages = `500` bytes, same layout as §5 |
+| `FuncSetConfig` read (`A5 50 07`) | **No response.** Apex 4 settings use the commands below |
+| Read sleep + quick-switch (`A5 30 04`) | Reply `[15]=0x30 [16]=04`: `[17]` sleep minutes, `[18]==1` quick-switch on |
+| Read screen settings (`A5 30 02`) | Reply `[15]=0x30 [16]=02`: `[17]==0` status bar always on |
+| Set sleep (`A5 30 05 <min>`) | Space Station offers `0` (never), `1`, `5`, `15`, `60`, `180`; no ack, verify by re-reading |
+| Set quick-switch (`A5 A2 <0/1>`) | No ack. Does not change the active slot (verified) |
+| Set status bar (`A5 30 03 <0/1>`) | **Inverted**: `0` = always on, `1` = auto-hide. No ack |
+| Live force trigger (`A5 30 06 <apply> <side> <mode> <params…>`) | `ForceTriggerControllerCommandXInput`; side `1` L / `2` R; `apply = 0` (preview). Params: Off `[]`, Race `[stroke, resistance≥1, match]`, Sniper `[stroke, pressure≥1, strength≥1, freq≥1, match]`, Recoil `[stroke, recoilStroke, strength≥1, 0, match]`, Lock `[stroke, strength, match]`, Vibration like Sniper. Verified: the effect is written into the **working copy** of the active slot's force-trigger block (same layout as §4.2) and is discarded when a slot is (re-)selected with `A5 50 05`; flash is not changed |
+| `ReadAllConfigRandomIds` (`A5 50 04`) | Responds, all `0xFF` |
+
+Config layout: bytes `0..790` match the V3.1 table in §4 field-for-field (key mapping, stick/trigger
+curves, motion, motors, auto-trigger, macros, UTF-16LE name). The V3.1 tail (`790..840`: extra stick
+curves, `MacroRepeat`, `MotionCurve`) is absent. Header bytes on factory slots are `[0, 3, 77]`
+(version `"3.0"`); `vader4-core` preserves them from the slot it overwrites and writes exactly `79`
+packages. Profile writes reuse the Vader 4 Pro `A5 25` / `A5 24` / `A5 2A` / `A5 29` sequence and
+are verified on hardware (byte-identical rewrite and a profile-name change, read back and restored).
+
+Apex 4 differences from Vader 4 Pro, verified live:
+- **Reading (`A5 21`) or writing (`A5 25`) a slot makes it the active profile** (`GamePadInfo[27]`
+  follows it). `vader4-core` queries the active slot before each Apex 4 transfer and switches back
+  afterwards.
+- **`SwitchConfig` (`A5 50 05 <cfgId>`) reports success as `[17] == 1`**, not `0`.
+
+LED handling (from Flydigi Space Station 4.2.0.9, `Flydigi.ControllerSdk.dll` /
+`Flydigi.SharedResources.dll`, static analysis only):
+- `MappingConfigParserV30.ParseConfigToArray` copies the legacy LED block (`3..13`, `OldLedConfig`)
+  back **verbatim** from what it read; Space Station never re-encodes it. Rewriting it (for example
+  as mode `6` with a colour) leaves an Apex 4 showing a static colour. `vader4-core` therefore leaves
+  bytes `3..13` untouched whenever the slot has a `NewLedConfig` payload.
+- `NewLedConfig` (`RgbConfigParserV30`): `[0..2]` version, `[2]` ClickFeedback (`1` = on),
+  `[3]` LoopStart, `[4]` LoopEnd, `[5]` LoopTime, `[6]` Brightness, `[7]` RgbNum, `[8]` LedMode,
+  `[9]` GripSync (`1` = on), groups of `RgbNum × RGB` from `[20]`.
+- `LedType` enum: `1` Flow, `2` Breath, `3` Gradient, `4` Feedback, `5` On, `6` Close, `7` Default.
+- **Lights off** (`SpaceStationService` `ControllerDataMapper.ConvertLedConfigToBean`, Close
+  defaults from `GetDefaultLedConfigsByDevice`): LedMode `6`, LoopEnd `0`, LoopTime `1`,
+  ClickFeedback `0`, and **every active LED unit black** (first `RgbNum` units of each group).
+  Mode `6` with the colours left in place keeps the Apex 4 lit in that colour. Verified on an
+  Apex 4: lights fully off. Units beyond `RgbNum` are never written by Space Station.
+- On (static) also uses LoopEnd `0`.
+
+### 7.1 Apex 4 Screen Image Upload (verified on hardware)
+
+From `UploadPicCommandK2Factory` and the `UploadPic2K2*CommandXInput` classes; implemented in
+`vader4-core/src/protocol/screen.rs`.
+
+- **Frame:** 25 604 bytes = LVGL v8 header `04 80 02 0A` (true colour, 160×80) + 160×80 RGB565,
+  **high byte first**, row-major. Up to 35 frames. Factory animation:
+  `Configs/Controller/k2/default/default_screen_image_84.bin` (35 frames, the "APEX" logo).
+- **Per frame `i` of `n`:** Start `A5 D0 09 01 <n>1> <n> <i> <interval_ms/100> 64 04 <sum[1..10)>`,
+  then 985 × Data `A5 D1 <offHi> <offLo> <26 bytes, last zero-padded> <sum[1..30)>` (31-byte OUT
+  packets), then End `A5 D2 07 01 <i> 64 04 00 <sum[1..8)>` (commits the frame; vendor timeout 30 s).
+- **Once:** Finish `A5 D3 07 01 <n> 64 04 00 <sum[1..8)>`. FW 6.8.3.7 does **not** acknowledge
+  Finish; it leaves upload mode and resumes normal input reports.
+- **Acks:** `report[14..] = 5A A5 <cmd> <len> <status> [offHi offLo] <sum>`; `status == 0` is
+  success; data acks echo the offset. The controller repeats its latest reply continuously, so
+  match by command and offset.
+- The uploaded image is shown in wireless (dongle) mode; over wired XInput on Linux the screen
+  stays on its "XInput connecting" page.
+
+### 7.2 Apex 4 Through the 2.4 GHz Dongle (verified on hardware)
+
+- The receiver enumerates as `045E:028E`, manufacturer `Flydigi`, product/serial **`Flydigi VADER3`**,
+  4 vendor interfaces; interface 0 has the same `0x81` IN / `0x05` OUT endpoints as wired XInput.
+- It relays the classic `A5` protocol to the paired controller. `GamePadInfo` reports the
+  controller (DeviceId 84, same unique ID and firmware) with connection byte `[25] = 0`
+  (wired = `1`). The model must come from `GamePadInfo`, never from the receiver's serial.
+- `A5 11` returns the receiver's own version (`a5 11 04 15 …`).
+- Works: `GamePadInfo`, slot/LED reads (≈0.25 s per slot, occasional lost packets → retry, and
+  ignore a repeated last chunk of the previous transfer), `A5 30 04` sleep/quick-switch read and
+  writes, slot switching, live force-trigger effects.
+- Not relayed: `A5 30 02` (screen settings) gets no reply.
+- **Profile writes:** chunk acks arrive in ~6 ms (the final chunk included), but after a slot is
+  written the controller stops answering for several seconds while it saves. Commands sent in that
+  window are lost, which earlier looked like failed final chunks. `vader4-core` waits until
+  `GamePadInfo` is answered again before and after each wireless write, then reads the slot back
+  to verify. Separately, the receiver occasionally re-enumerates on USB a few seconds after a save
+  (seen 3× in ~15 writes); if that cuts a following write short, the slot stays incomplete until it
+  is written again. Wireless profile writes are therefore opt-in (`--wireless`). Screen uploads
+  stay cable-only (Space Station does the same). Set `VADER4_TRACE=1` to log write timing.
