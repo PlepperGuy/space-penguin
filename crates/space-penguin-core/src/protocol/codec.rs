@@ -21,17 +21,18 @@ pub const MAX_MACRO_ACTIONS: usize = 128;
 /// by `8`; treating one raw tick as `10 ms` keeps encode stable pending live macro capture.
 pub const MACRO_TICK_MS: u32 = 10;
 
-/// Binary codec translating between `Profile` and Vader 4 Pro onboard flash bytes.
+/// Binary codec translating between `Profile` and Flydigi V3.0 (`790`B) / V3.1 (`830`/`840`B)
+/// onboard flash bytes plus `500`-byte `NewLedConfig`.
 pub trait ProfileCodec {
     fn encode_profile(&self, profile: &Profile) -> Result<RawFlashBlob>;
     fn decode_profile(&self, raw: &RawFlashBlob) -> Result<Profile>;
 }
 
-/// Vader 4 Pro V3.1 (`830`/`840`-byte config + `500`-byte `NewLedConfig`) binary codec.
+/// Flydigi V3.0 / V3.1 (`790`/`830`/`840`-byte config + `500`-byte `NewLedConfig`) binary codec.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct Vader4Codec;
+pub struct FlydigiCodec;
 
-impl Vader4Codec {
+impl FlydigiCodec {
     /// Returns notes describing profile features that require host-side software emulation
     /// rather than running standalone from controller onboard flash.
     pub fn host_emulation_warnings(profile: &Profile) -> Vec<String> {
@@ -205,7 +206,7 @@ impl Vader4Codec {
     }
 }
 
-impl ProfileCodec for Vader4Codec {
+impl ProfileCodec for FlydigiCodec {
     fn encode_profile(&self, profile: &Profile) -> Result<RawFlashBlob> {
         self.encode_profile_onto(profile, None)
     }
@@ -427,7 +428,7 @@ pub fn button_to_key_id(btn: PhysicalButton) -> u8 {
     }
 }
 
-/// Maps a Flydigi `GamePadKey` index (`0..31`) to `PhysicalButton` for keys present on Vader 4 Pro.
+/// Maps a Flydigi `GamePadKey` index (`0..31`) to `PhysicalButton`.
 pub fn key_id_to_button(id: u8) -> Option<PhysicalButton> {
     match id {
         0 => Some(PhysicalButton::DpadUp),
@@ -1289,7 +1290,7 @@ mod tests {
 
     #[test]
     fn default_profile_roundtrips_cleanly() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let profile = Profile::default();
         let raw = codec.encode_profile(&profile).expect("encode default");
         assert_eq!(raw.bytes.len(), V31_CONFIG_READ_LEN);
@@ -1303,11 +1304,11 @@ mod tests {
     fn example_default_profile_roundtrips_with_host_emulation_warnings() {
         let toml_text = include_str!("../../../../examples/default-profile.toml");
         let profile = crate::profile::from_toml(toml_text).expect("parse example profile");
-        let warnings = Vader4Codec::host_emulation_warnings(&profile);
+        let warnings = FlydigiCodec::host_emulation_warnings(&profile);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("KEY:F12"));
 
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let raw = codec.encode_profile(&profile).expect("encode example");
         let decoded = codec.decode_profile(&raw).expect("decode example");
 
@@ -1492,7 +1493,7 @@ mod tests {
             },
         };
 
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let raw = codec.encode_profile(&profile).expect("encode custom");
         let decoded = codec.decode_profile(&raw).expect("decode custom");
 
@@ -1529,7 +1530,7 @@ mod tests {
     /// Builds a V3.0 (Apex 4) 790-byte slot from the default encoding, with the header
     /// bytes observed on live Apex 4 hardware (`[0, 3, 77]`).
     fn apex4_v30_base() -> RawFlashBlob {
-        let full = Vader4Codec
+        let full = FlydigiCodec
             .encode_profile(&Profile::default())
             .expect("encode default");
         let mut bytes = full.bytes[..V30_CONFIG_LEN].to_vec();
@@ -1539,7 +1540,7 @@ mod tests {
 
     #[test]
     fn v30_apex4_slot_decodes_and_reencodes_at_790_bytes() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_v30_base();
         assert!(base.is_v30());
 
@@ -1577,7 +1578,7 @@ mod tests {
 
     #[test]
     fn unchanged_profile_reencodes_byte_identical() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let profile = codec.decode_profile(&base).expect("decode");
         let out = codec.encode_profile_onto(&profile, Some(&base)).expect("encode");
@@ -1586,7 +1587,7 @@ mod tests {
 
     #[test]
     fn rename_only_touches_name_bytes() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut profile = codec.decode_profile(&base).expect("decode");
         profile.name = "ApexTest".into();
@@ -1600,7 +1601,7 @@ mod tests {
 
     #[test]
     fn lights_off_only_touches_new_led_block() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut profile = codec.decode_profile(&base).expect("decode");
         profile.lighting.mode = LedMode::Off;
@@ -1635,7 +1636,7 @@ mod tests {
 
     #[test]
     fn apex4_racing_slot_decodes_vendor_semantics() {
-        let profile = Vader4Codec.decode_profile(&apex4_racing_slot()).expect("decode");
+        let profile = FlydigiCodec.decode_profile(&apex4_racing_slot()).expect("decode");
         assert_eq!(
             profile.triggers.left.force_feedback,
             ForceFeedback::Recoil {
@@ -1672,7 +1673,7 @@ mod tests {
 
     #[test]
     fn force_feedback_change_only_touches_mode_and_params() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut profile = codec.decode_profile(&base).expect("decode");
         profile.triggers.left.force_feedback = ForceFeedback::Race {
@@ -1841,7 +1842,7 @@ mod tests {
 
     #[test]
     fn ten_character_names_roundtrip() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut profile = codec.decode_profile(&base).expect("decode");
         profile.name = "Apex4Racer".into();
@@ -1853,7 +1854,7 @@ mod tests {
 
     #[test]
     fn remapping_one_button_only_touches_that_key() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut profile = codec.decode_profile(&base).expect("decode");
         profile.buttons.mappings.retain(|m| m.physical != PhysicalButton::M1);
@@ -1889,7 +1890,7 @@ mod tests {
         base_led[12] = 0x55;
 
         let base = RawFlashBlob::with_led(base_bytes, base_led);
-        let updated = Vader4Codec
+        let updated = FlydigiCodec
             .encode_profile_onto(&Profile::default(), Some(&base))
             .expect("encode onto base");
 
@@ -1901,7 +1902,7 @@ mod tests {
 
     #[test]
     fn codec_rejects_invalid_buffers_combos_and_excess_macros() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         assert!(codec.decode_profile(&RawFlashBlob::new(vec![0u8; 100])).is_err());
 
         let mut combo_profile = Profile::default();
@@ -1969,7 +1970,7 @@ mod tests {
         ]);
         led[20..23].copy_from_slice(&[50, 50, 0]);
 
-        let profile = Vader4Codec
+        let profile = FlydigiCodec
             .decode_profile(&RawFlashBlob::with_led(cfg, led))
             .expect("decode golden live slot");
 
@@ -2001,7 +2002,7 @@ mod tests {
 
     #[test]
     fn switching_from_off_to_animated_restores_loop_end() {
-        let codec = Vader4Codec;
+        let codec = FlydigiCodec;
         let base = apex4_racing_slot();
         let mut off_profile = codec.decode_profile(&base).expect("decode");
         off_profile.lighting.mode = LedMode::Off;

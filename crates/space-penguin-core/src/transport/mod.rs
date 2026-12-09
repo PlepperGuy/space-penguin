@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use crate::model::{ConnectionMode, ControllerModel, DeviceInfo, Profile, Slot};
-use crate::protocol::codec::{ProfileCodec, Vader4Codec};
+use crate::protocol::codec::{ProfileCodec, FlydigiCodec};
 use crate::protocol::{
     Apex4Settings, CHUNK_DATA_LEN, GlobalSettings, RawFlashBlob, V30_CONFIG_LEN,
 };
@@ -138,7 +138,7 @@ impl MockTransport {
     pub fn for_model(controller_model: ControllerModel) -> Self {
         let caps = controller_model.capabilities();
         let mut slots = HashMap::new();
-        if let Ok(mut blob) = Vader4Codec.encode_profile(&Profile::default()) {
+        if let Ok(mut blob) = FlydigiCodec.encode_profile(&Profile::default()) {
             if caps.v30_layout {
                 blob.bytes.truncate(V30_CONFIG_LEN);
                 blob.bytes[0..3].copy_from_slice(&[0, 3, 77]);

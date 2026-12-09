@@ -818,7 +818,7 @@ pub struct RusbXInputPipe {
 
 #[cfg(all(target_os = "linux", feature = "usb"))]
 impl RusbXInputPipe {
-    /// Discovers a wired Vader 4 Pro / Apex 4 XInput interface via libusb and claims interface 0.
+    /// Discovers a supported Flydigi controller or 2.4 GHz dongle XInput interface via libusb and claims interface 0.
     pub fn open() -> Result<(Self, Option<String>)> {
         use rusb::{Direction, TransferType, UsbContext};
 

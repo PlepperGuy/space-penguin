@@ -1,6 +1,6 @@
-# Flydigi Vader 4 Pro — Wired USB userspace access rules (for vader4ctl)
+# Space Penguin — Flydigi USB & 2.4 GHz dongle userspace access rules
 # Grants local logged-in user access (uaccess) to HIDRAW & USB device nodes without sudo.
-# Install to: /etc/udev/rules.d/99-flydigi-vader4.rules
+# Install to: /etc/udev/rules.d/99-space-penguin.rules
 #
 # VID:PID pairs confirmed from Phase 1A protocol analysis.
 

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use space_penguin_core::model::{DeviceInfo, LiveTriggerEffect, Profile, Slot, TriggerSide};
-use space_penguin_core::protocol::codec::Vader4Codec;
+use space_penguin_core::protocol::codec::FlydigiCodec;
 use space_penguin_core::protocol::{Apex4Settings, GlobalSettings, RawFlashBlob};
 use space_penguin_core::transport::usb::WiredUsbTransport;
 use space_penguin_core::transport::ControllerTransport;
@@ -170,7 +170,7 @@ fn run_on(t: &mut Transport, job: Job, progress: &Progress) -> Result<Outcome> {
             fs::create_dir_all(&backup_dir)?;
             let backup = backup_dir.join(format!("slot-{}.bin", slot.as_u8()));
             fs::write(&backup, existing.to_archive_bytes())?;
-            let encoded = Vader4Codec.encode_profile_onto(&profile, Some(&existing))?;
+            let encoded = FlydigiCodec.encode_profile_onto(&profile, Some(&existing))?;
             t.allow_wireless_writes(wireless);
             t.write_raw_slot(slot, &encoded)?;
             t.save_flash()?;
@@ -259,7 +259,7 @@ mod tests {
 
     fn mock_with_slots() -> Transport {
         let mut mock = MockTransport::default();
-        let blob = Vader4Codec.encode_profile(&Profile::default()).expect("encode");
+        let blob = FlydigiCodec.encode_profile(&Profile::default()).expect("encode");
         for n in 1..=4u8 {
             mock.write_raw_slot(Slot::try_from(n).expect("slot"), &blob).expect("seed");
         }
@@ -299,7 +299,7 @@ mod tests {
         assert!(backup.exists(), "backup written before the write");
         let mut t = t.expect("transport returned");
         let blob = t.read_raw_slot(Slot::Slot2).expect("read back");
-        assert_eq!(Vader4Codec.decode_profile(&blob).expect("decode").name, "GuiTest");
+        assert_eq!(FlydigiCodec.decode_profile(&blob).expect("decode").name, "GuiTest");
         let _ = fs::remove_dir_all(dir);
     }
 

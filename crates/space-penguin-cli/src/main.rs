@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use space_penguin_core::model::{ButtonAction, LiveTriggerEffect, PhysicalButton, Profile, TriggerSide};
 use space_penguin_core::profile::{diff_profiles, load_from_path, save_to_path};
-use space_penguin_core::protocol::codec::{ProfileCodec, Vader4Codec};
+use space_penguin_core::protocol::codec::{ProfileCodec, FlydigiCodec};
 use space_penguin_core::protocol::screen_image as screen;
 use space_penguin_core::protocol::RawFlashBlob;
 use space_penguin_core::transport::usb::WiredUsbTransport;
@@ -29,7 +29,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Show connected Vader 4 Pro info and active onboard slot
+    /// Show connected controller info, capabilities, and active onboard slot
     Info,
 
     /// Generate a default TOML or JSON profile file
@@ -473,7 +473,7 @@ fn run(cli: Cli) -> Result<()> {
                 fs::write(&raw_path, &archive)?;
                 println!("Saved raw {} bytes to {}", archive.len(), raw_path.display());
             }
-            let profile = Vader4Codec.decode_profile(&blob)?;
+            let profile = FlydigiCodec.decode_profile(&blob)?;
             if let Some(out_path) = output {
                 save_to_path(&profile, &out_path)?;
                 println!("Saved decoded profile to {}", out_path.display());
@@ -489,11 +489,11 @@ fn run(cli: Cli) -> Result<()> {
             backup_dir,
         } => {
             let profile = load_from_path(&path)?;
-            for note in Vader4Codec::host_emulation_warnings(&profile) {
+            for note in FlydigiCodec::host_emulation_warnings(&profile) {
                 eprintln!("note: {note}");
             }
             if dry_run {
-                let encoded = Vader4Codec.encode_profile(&profile)?;
+                let encoded = FlydigiCodec.encode_profile(&profile)?;
                 let archive = encoded.to_archive_bytes();
                 println!(
                     "Dry-run OK: '{}' validated and encoded ({} config + {} LED = {} archive bytes) for {slot}",
@@ -510,7 +510,7 @@ fn run(cli: Cli) -> Result<()> {
             let backup_file = backup_dir.join(format!("slot-{}.bin", slot.as_u8()));
             fs::write(&backup_file, existing.to_archive_bytes())?;
             println!("Backed up {slot} to {}", backup_file.display());
-            let encoded = Vader4Codec.encode_profile_onto(&profile, Some(&existing))?;
+            let encoded = FlydigiCodec.encode_profile_onto(&profile, Some(&existing))?;
             transport.write_raw_slot(slot, &encoded)?;
             transport.save_flash()?;
             println!("Applied '{}' to {slot}", profile.name);
@@ -520,7 +520,7 @@ fn run(cli: Cli) -> Result<()> {
             let parsed = parse_quick_mappings(&mappings)?;
             let mut transport = open_transport(wireless)?;
             let raw = transport.read_raw_slot(slot)?;
-            let mut profile = Vader4Codec.decode_profile(&raw)?;
+            let mut profile = FlydigiCodec.decode_profile(&raw)?;
             for (physical, action) in parsed {
                 if let Some(existing) = profile
                     .buttons
@@ -537,7 +537,7 @@ fn run(cli: Cli) -> Result<()> {
                     });
                 }
             }
-            let encoded = Vader4Codec.encode_profile_onto(&profile, Some(&raw))?;
+            let encoded = FlydigiCodec.encode_profile_onto(&profile, Some(&raw))?;
             transport.write_raw_slot(slot, &encoded)?;
             transport.save_flash()?;
             println!("Updated {} mapping(s) on {slot}", mappings.len());
@@ -578,7 +578,7 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 RawFlashBlob::from_archive_bytes(&cfg_bytes)?
             };
-            let profile = Vader4Codec.decode_profile(&blob)?;
+            let profile = FlydigiCodec.decode_profile(&blob)?;
             if let Some(out_path) = output {
                 save_to_path(&profile, &out_path)?;
                 println!("Saved decoded profile to {}", out_path.display());

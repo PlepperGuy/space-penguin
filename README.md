@@ -10,6 +10,15 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 
 > **Disclaimer:** Unofficial community tool for Linux and cross-platform interoperability — **100% written by an AI agent** (with human direction and live hardware testing). Not affiliated with, endorsed by, or supported by Flydigi. Review the code and always keep slot backups before writing to onboard flash.
 
+## Supported Controllers & Roadmap
+
+| Controller | Status | Transports & Highlights |
+|---|---|---|
+| **Flydigi Vader 4 Pro** | Supported | Wired XInput (`V3.1` 840B), Wired DInput HID, 2.4 GHz dongle, 4 back paddles, C/Z, gyro curve, trigger rumble |
+| **Flydigi Apex 4** | Supported | Wired XInput (`V3.0` 790B), 2.4 GHz dongle, adaptive force-feedback triggers + live preview, 160×80 screen upload |
+| **Flydigi Direwolf 3** | Planned | Next up (hardware on hand — capability-driven UI already ready for 2 back paddles) |
+| **Other Flydigi Models** | Contributions / Donations Welcome | Capability-driven architecture makes adding new models straightforward (see [Hardware Donations](#supporting-more-models--hardware-donations)) |
+
 ![Space Penguin GUI screenshot](docs/screenshot-gui.png)
 
 <details>
@@ -47,9 +56,9 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 - **Minimal Writes:** `apply`, `map`, and the GUI only re-encode the profile sections you changed; every other byte of the slot (including unmodeled per-LED colors or bind settings) is preserved verbatim.
 - **Dry-Run & Validation:** Validate and inspect encoded bytes before touching controller memory.
 
-## Wired Modes: Linux vs. Windows
+## Connection Modes: Linux vs. Windows
 
-- **Linux:** Supports both **Wired DInput HID** (`0x04B4:2410/2411/2412/2414`, `0x04B5:2413/2415` via `hidapi`/`hidraw`) and **Wired XInput** (`0x045E:028E`, USB serial `Flydigi VADER4` / `FLYDIGI_VADER4` via `rusb`/`libusb` Interrupt endpoints on interface `0`).
+- **Linux:** Supports **Wired DInput HID** (`0x04B4:2410/2411/2412/2414`, `0x04B5:2413/2415` via `hidapi`/`hidraw`), **Wired XInput** (`0x045E:028E`, USB serial `Flydigi VADER4` / `FLYDIGI_VADER4` / `Flydigi APEX 4` via `rusb`/`libusb` Interrupt endpoints on interface `0`), and the **2.4 GHz Wireless Dongle** (`0x045E:028E`, serial `Flydigi VADER3`).
 - **Windows:** Supports **Wired DInput HID** directly via `hidapi` without admin privileges or kernel filter drivers. Wired XInput on Windows uses Microsoft `xusb22` composite drivers (`IG_00`), so switch to wired DInput mode when using `spacepenguin` on Windows.
 
 ## Build, Install & Test
@@ -156,6 +165,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
 Unplug and replug your controller or dongle after installing the rules. See [docs/PROTOCOL.md](docs/PROTOCOL.md) for wire framing and onboard memory layout details.
+
+## Supporting More Models & Hardware Donations
+
+Space Penguin is built around a capability-driven multi-model architecture (`ControllerCapabilities`), making it straightforward to add support for additional Flydigi controllers once their USB descriptors, device IDs, and onboard flash layouts are mapped.
+
+- **Hardware Donations:** Any Flydigi controllers donated to the project will be used directly to reverse-engineer, implement, and live-test support for that controller model in **Space Penguin** for the public. If you'd like to donate hardware for model support—or collaborate with USB/protocol captures or PRs—please open an issue on [GitHub](https://github.com/PlepperGuy/space-penguin/issues) to coordinate.
 
 ## Contributors & Acknowledgements
 

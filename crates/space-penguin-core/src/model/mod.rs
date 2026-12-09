@@ -108,7 +108,7 @@ impl DeviceInfo {
     }
 }
 
-/// Complete representation of one Flydigi Vader 4 Pro onboard memory profile.
+/// Complete representation of one Flydigi controller onboard memory profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub schema_version: u32,

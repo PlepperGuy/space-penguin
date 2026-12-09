@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Unified result type for `vader4-core`.
+/// Unified result type for `space-penguin-core`.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Errors produced by profile parsing, validation, protocol framing, or USB transport.

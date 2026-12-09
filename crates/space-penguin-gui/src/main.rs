@@ -15,7 +15,7 @@ use space_penguin_core::model::{
     Profile, RgbColor, Slot, TriggerConfig, TriggerSide, TurboConfig, TurboMode,
 };
 use space_penguin_core::profile::{load_from_path, save_to_path};
-use space_penguin_core::protocol::codec::{MAX_MACRO_ACTIONS, ProfileCodec, Vader4Codec};
+use space_penguin_core::protocol::codec::{MAX_MACRO_ACTIONS, ProfileCodec, FlydigiCodec};
 use space_penguin_core::protocol::{
     APEX4_SLEEP_OPTIONS_MIN, Apex4Settings, GlobalSettings, RawFlashBlob,
 };
@@ -112,7 +112,7 @@ enum UpdateState {
     Error(String),
 }
 
-struct Vader4App {
+struct SpacePenguinApp {
     tab: Tab,
     profile: Profile,
     saved_profile: Profile,
@@ -139,7 +139,7 @@ struct Vader4App {
     show_update_modal: bool,
 }
 
-impl Vader4App {
+impl SpacePenguinApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply_theme(&cc.egui_ctx);
 
@@ -321,7 +321,7 @@ impl Vader4App {
     }
 
     fn load_decoded_blob(&mut self, slot: Slot, blob: RawFlashBlob) -> bool {
-        match Vader4Codec.decode_profile(&blob) {
+        match FlydigiCodec.decode_profile(&blob) {
             Ok(decoded) => {
                 self.target_slot = slot;
                 self.cached_base = Some(blob);
@@ -519,7 +519,7 @@ impl Vader4App {
     }
 }
 
-impl eframe::App for Vader4App {
+impl eframe::App for SpacePenguinApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_job();
         self.poll_picker(ctx);
@@ -710,7 +710,7 @@ impl eframe::App for Vader4App {
                 }
 
                 // Host-only emulation notice
-                let warnings = Vader4Codec::host_emulation_warnings(&self.profile);
+                let warnings = FlydigiCodec::host_emulation_warnings(&self.profile);
                 if !warnings.is_empty() {
                     ui.add_space(6.0);
                     egui::Frame::none()
@@ -955,7 +955,7 @@ impl eframe::App for Vader4App {
     }
 }
 
-impl Vader4App {
+impl SpacePenguinApp {
     fn render_update_modal(&mut self, ctx: &egui::Context) {
         let mut open = self.show_update_modal;
         egui::Window::new("Software Update")
@@ -2463,6 +2463,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Space Penguin — Configurator for Flydigi Controllers",
         options,
-        Box::new(|cc| Ok(Box::new(Vader4App::new(cc)))),
+        Box::new(|cc| Ok(Box::new(SpacePenguinApp::new(cc)))),
     )
 }

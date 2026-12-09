@@ -34,7 +34,7 @@ pub struct WiredUsbTransport {
 }
 
 impl WiredUsbTransport {
-    /// Discovers and opens a wired Flydigi Vader 4 Pro (DInput HID `MI_02`, or Linux XInput libusb).
+    /// Discovers and opens a supported Flydigi controller (DInput HID `MI_02`, or Linux XInput/dongle libusb).
     pub fn open() -> Result<Self> {
         let api = HidApi::new().map_err(|e| Error::Transport(e.to_string()))?;
         let candidate = api
@@ -78,7 +78,7 @@ impl WiredUsbTransport {
 
         if has_xinput_controller(&api) {
             return Err(Error::Transport(
-                "Vader 4 Pro detected in Wired XInput mode (045E:028E), which does not expose a generic HID MI_02 interface on Windows; switch the wired controller to DInput mode for HID access"
+                "Flydigi controller detected in Wired XInput mode (045E:028E), which does not expose a generic HID MI_02 interface on Windows; switch the wired controller to DInput mode for HID access"
                     .into(),
             ));
         }

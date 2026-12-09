@@ -1,7 +1,6 @@
-# Flydigi Vader 4 Pro — Wired USB & Onboard Memory Protocol (V3.1)
+# Space Penguin — Flydigi Controller USB, Dongle & Onboard Memory Protocol (V3.0 / V3.1)
 
-> Clean-room protocol specification reconstructed for **wired USB** operation (XInput and DInput/vendor HID modes).
-> **Scope:** Wired USB only (`2.4 GHz` dongle and Bluetooth/BLE transports are intentionally excluded).
+> Clean-room protocol specification reconstructed for wired USB (XInput and DInput/vendor HID) and 2.4 GHz wireless dongle (`Flydigi VADER3`) operation. Bluetooth/BLE transports are excluded.
 
 ---
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::macros::MacrosConfig;
 use crate::{Error, Result};
 
-/// Physical inputs on the Flydigi Vader 4 Pro.
+/// Physical inputs on supported Flydigi controllers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhysicalButton {
