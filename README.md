@@ -24,7 +24,7 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 ![Space Penguin GUI screenshot](docs/screenshot-gui.png)
 
 <details>
-<summary>More GUI Screenshots (Buttons, Sticks, Triggers, Macros, Gyro, Lighting)</summary>
+<summary>More GUI Screenshots (Buttons, Sticks, Triggers, Macros, Gyro, Rumble / Lighting)</summary>
 
 | Button Mapping | Thumbsticks |
 | --- | --- |
@@ -34,9 +34,9 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 | --- | --- |
 | ![Triggers](docs/screenshots/triggers.png) | ![Macros](docs/screenshots/macros.png) |
 
-| Gyroscope | Lighting & Rumble |
+| Gyroscope | Rumble / Lighting |
 | --- | --- |
-| ![Gyroscope](docs/screenshots/gyro.png) | ![Lighting & Rumble](docs/screenshots/lighting.png) |
+| ![Gyroscope](docs/screenshots/gyro.png) | ![Rumble / Lighting](docs/screenshots/lighting.png) |
 
 </details>
 
