@@ -19,7 +19,6 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 | **Flydigi Vader 4 Pro** | Supported | Wired XInput (`V3.1` 840B), Wired DInput HID, 2.4 GHz dongle, 4 back paddles, C/Z, gyro curve, trigger rumble |
 | **Flydigi Apex 4** | Supported | Wired XInput (`V3.0` 790B), 2.4 GHz dongle, adaptive force-feedback triggers + live preview, 160×80 screen upload |
 | **Flydigi Direwolf 4** | Supported | Wired XInput (`V3.1` 840B), 2.4 GHz dongle, 2 back buttons (`M1`/`M2`), gyro + curve, global settings |
-| **Flydigi Direwolf 3** | Planned | Capability-driven UI ready for 2 back paddles once hardware/protocol captures are available |
 | **Other Flydigi Models** | Contributions / Donations Welcome | Capability-driven architecture makes adding new models straightforward (see [Hardware Donations](#supporting-more-models--hardware-donations)) |
 
 ![Space Penguin GUI screenshot](docs/screenshot-gui.png)

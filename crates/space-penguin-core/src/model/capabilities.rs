@@ -16,7 +16,7 @@ pub enum ControllerModel {
 /// Hardware capabilities exposed per controller model.
 ///
 /// The GUI and CLI use these flags to show only controls and tabs supported by the
-/// active controller, making it straightforward to add new models (e.g., Direwolf 3).
+/// active controller, making it straightforward to add new Flydigi models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControllerCapabilities {
     pub model: ControllerModel,
