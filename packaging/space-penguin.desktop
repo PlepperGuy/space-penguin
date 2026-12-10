@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Space Penguin
-Comment=Unofficial Linux onboard configurator for Flydigi controllers (Vader 4 Pro, Apex 4)
+Comment=Unofficial Linux onboard configurator for Flydigi controllers (Vader 4 Pro, Apex 4, Direwolf 4)
 Exec=spacepenguin-gui
 Icon=space-penguin
 Terminal=false
 Categories=Settings;HardwareSettings;Utility;
-Keywords=space-penguin;flydigi;vader4;apex4;direwolf;gamepad;controller;remap;
+Keywords=space-penguin;flydigi;vader4;apex4;direwolf;direwolf4;gamepad;controller;remap;

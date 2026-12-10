@@ -143,6 +143,9 @@ impl MockTransport {
                 blob.bytes.truncate(V30_CONFIG_LEN);
                 blob.bytes[0..3].copy_from_slice(&[0, 3, 77]);
             }
+            if !caps.has_rgb_lighting {
+                blob.led_bytes = None;
+            }
             for n in 1..=4u8 {
                 if let Ok(slot) = Slot::try_from(n) {
                     slots.insert(slot, blob.clone());
@@ -151,6 +154,7 @@ impl MockTransport {
         }
         let serial = match controller_model {
             ControllerModel::Apex4 => "MOCK_APEX4",
+            ControllerModel::Direwolf4 => "MOCK_DIREWOLF4",
             ControllerModel::Vader4Pro => "MOCK_VADER4",
             ControllerModel::Unknown => "MOCK_FLYDIGI",
         };

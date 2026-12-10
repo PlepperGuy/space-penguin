@@ -3031,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "space-penguin-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "space-penguin-core",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "space-penguin-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "hidapi",
@@ -3055,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "space-penguin-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "space-penguin-core",

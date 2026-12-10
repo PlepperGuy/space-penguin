@@ -14,6 +14,7 @@
 | `91` (`0x5B`) | `F4ACC` | Flydigi Vader 4 Pro (Assassin's Creed Edition) | V3 / V3.1 |
 | `105` (`0x69`) | `F4_JL` | Flydigi Vader 4 Pro Variant (`F4_JL`) | V3 / V3.1 |
 | `84` (`0x54`) | — | Flydigi Apex 4 | V3.0 (`790` B config, `500` B NewLED) — see §7 |
+| `132` (`0x84`) | — | Flydigi Direwolf 4 | V3.1 (`840` B config, no NewLED) — see §8 |
 
 Feature flags active on `F4` (`85`, `91`, `105`):
 - `ProtocolVersion = 3` (with V3.1 `PackLengthNewV31 = 83`, i.e., `84` ten-byte packages `0..=83` on read)
@@ -435,3 +436,29 @@ From `UploadPicCommandK2Factory` and the `UploadPic2K2*CommandXInput` classes; i
   (seen 3× in ~15 writes); if that cuts a following write short, the slot stays incomplete until it
   is written again. Wireless profile writes are therefore opt-in (`--wireless`). Screen uploads
   stay cable-only (Space Station does the same). Set `VADER4_TRACE=1` to log write timing.
+
+---
+
+## 8. Flydigi Direwolf 4 — Live Hardware Notes (`DeviceId=132`, `FW 7.2.3.4`)
+
+Verified over both wired XInput (read + write + flash persistence) and the 2.4 GHz wireless dongle (read-only) on Linux:
+
+| Property | Value |
+|---|---|
+| USB VID / PID | `0x045E` / `0x028E` (`bcdDevice 1.04`, both wired XInput and 2.4 GHz dongle) |
+| USB Manufacturer / Product / Serial | `Flydigi` / `Flydigi Direwolf 4` / `Flydigi Direwolf 4` |
+| Wired DInput Enumeration | Briefly enumerates `0x04B4:0x2412` (`4` HID interfaces) before switching to XInput |
+| Endpoints | Interface `0`, `EP 0x05` Interrupt OUT, `EP 0x81` Interrupt IN (`64` B) |
+| `GamePadInfo` (`A5 10`) | `[16] = 132 (0x84)`, `FW = 7.2.3.4` (`[21..23] = [0x34, 0x72]`), `[24] CpuType = 2`, `[25] wired = 1` (cable) / `0` (dongle), `[26] motion = 6` |
+| `DongleInfo` (`A5 11`) | Wired: `[16..20] = 00 00 00 00`; 2.4 GHz dongle: `[16..18] = 06 02` |
+| Config read (`A5 21 <cfgId>`) | **`84`** packages (`0..=83`) = **`840` bytes**, header `[01, 03, 54]` (`3.1`, `PackageLength = 84`), full V3.1 layout (`JoyMapping` Extra, `MacroRepeat`, `MotionCurve` present) |
+| NewLED read (`A5 26 <cfgId>`) | Returns `50` dummy chunks of idle report residue (`00 00 00 00 80 80 80 80 00 00`); Direwolf 4 has no RGB lighting, so `space-penguin-core` skips LED reads/writes |
+| `FuncSetConfig` read (`A5 50 07`) | **Supported** over both cable and dongle (observed `1000 Hz`, `10-bit`, `sleep=15`, `sens=17`, `Radial`, anti-jitter & auto-correct enabled) |
+| Sleep read (`A5 30 04`) | Replies `[15]=0x30 [16]=04 [17]=0x0F` (`15` min); `A5 30 02` (screen settings) gets no reply |
+| Hardware Inputs | Standard Xbox layout + 2 back buttons (`M1`, `M2`); no `C`/`Z` buttons, no `Menu` button, no trigger rumble, no force-feedback triggers, no screen |
+
+Direwolf 4 quirks and differences from Vader 4 Pro, verified live:
+- **Dongle enumeration:** The Direwolf 4 2.4 GHz receiver only enumerates on USB (`045E:028E`, serial `Flydigi Direwolf 4`) while the paired controller is powered on and connected, and disconnects when the controller disconnects or switches to wired USB.
+- **Reading (`A5 21`) or writing (`A5 25`) a slot makes it the active profile** (`GamePadInfo[27]` follows it, same as Apex 4). `space-penguin-core` queries the active slot before each transfer and switches back afterwards.
+- **Post-config settle before slot switch (`500 ms`):** Wired XInput profile writes use `A5 25` + `84 × A5 24` (skipping LED chunks) + `A5 18 02`/`A5 19`, verified live with flash persistence across slot switches. Because Direwolf 4 has no LED write after the config chunks, the MCU **must** be given the `500 ms` commit settle (`CONFIG_TO_LED_SETTLE`) after chunk `83` before `SwitchConfig` (`A5 50 05`) switches back to the previous slot; switching immediately after chunk `83` discards the write.
+- **`SwitchConfig` (`A5 50 05 <cfgId>`) reports success as `[17] == 1`**, same as Apex 4 (not `0`).

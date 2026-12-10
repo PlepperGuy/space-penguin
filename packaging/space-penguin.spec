@@ -15,7 +15,7 @@ Recommends:     wayland-libs-client
 
 %description
 Space Penguin is an unofficial Linux-first onboard memory configurator (CLI + GUI)
-for Flydigi controllers (Vader 4 Pro, Apex 4). Reads and writes all 4 onboard flash
+for Flydigi controllers (Vader 4 Pro, Apex 4, Direwolf 4). Reads and writes all 4 onboard flash
 slots, curves, macros, gyro-to-stick, RGB lighting, screen artwork, and hardware settings.
 
 %install

@@ -16,6 +16,8 @@ pub const PID_XINPUT: u16 = 0x028E;
 pub const XINPUT_SERIAL_VADER4: &str = "FLYDIGI_VADER4";
 /// Wired XInput serial string observed on Apex 4 (`"Flydigi APEX 4"` USB descriptor).
 pub const XINPUT_SERIAL_APEX4: &str = "Flydigi APEX 4";
+/// Wired XInput and 2.4 GHz dongle serial string observed on Direwolf 4.
+pub const XINPUT_SERIAL_DIREWOLF4: &str = "Flydigi Direwolf 4";
 
 /// Verified wired DInput / Flydigi vendor HID (VID, PID) pairs.
 pub const DINPUT_VID_PIDS: &[(u16, u16)] = &[
@@ -36,6 +38,8 @@ pub const DEVICE_ID_VADER4_ACC: u8 = 91;
 pub const DEVICE_ID_VADER4_JL: u8 = 105;
 /// Hardware device ID reported by the Flydigi Apex 4 (`GamePadInfo[16]`, live-verified on FW 6.8.3.7).
 pub const DEVICE_ID_APEX4: u8 = 84;
+/// Hardware device ID reported by the Flydigi Direwolf 4 (`GamePadInfo[16]`, live-verified on FW 7.2.3.4).
+pub const DEVICE_ID_DIREWOLF4: u8 = 132;
 
 /// V3.0 profile payload (Apex 4): same layout as V3.1 bytes `0..790`, without the V3.1 tail
 /// (extra stick curves, macro repeat, motion curve). Transferred as `79` ten-byte packages.
@@ -76,6 +80,11 @@ pub fn is_apex4_device_id(id: u8) -> bool {
     id == DEVICE_ID_APEX4
 }
 
+/// Returns `true` if `id` is a Flydigi Direwolf 4.
+pub fn is_direwolf4_device_id(id: u8) -> bool {
+    id == DEVICE_ID_DIREWOLF4
+}
+
 /// Returns `true` if `(vid, pid)` matches a known wired DInput Flydigi interface.
 pub fn is_dinput_vid_pid(vid: u16, pid: u16) -> bool {
     DINPUT_VID_PIDS.contains(&(vid, pid))
@@ -100,6 +109,11 @@ pub fn is_apex4_xinput_serial(serial: &str) -> bool {
     normalize_serial(serial) == "flydigiapex4"
 }
 
+/// Returns `true` if a USB serial matches a wired XInput or dongle Direwolf 4 (`"Flydigi Direwolf 4"`).
+pub fn is_direwolf4_xinput_serial(serial: &str) -> bool {
+    normalize_serial(serial) == "flydigidirewolf4"
+}
+
 /// Returns `true` for Flydigi's 2.4 GHz receiver (`"Flydigi VADER3"` on `045E:028E`). It relays
 /// the wired XInput protocol to whichever controller is paired; the model comes from
 /// `GamePadInfo`, never from this serial.
@@ -109,13 +123,17 @@ pub fn is_dongle_xinput_serial(serial: &str) -> bool {
 
 /// Returns `true` if an XInput USB serial belongs to a supported Flydigi controller or receiver.
 pub fn is_supported_xinput_serial(serial: &str) -> bool {
-    is_vader4_xinput_serial(serial) || is_apex4_xinput_serial(serial) || is_dongle_xinput_serial(serial)
+    is_vader4_xinput_serial(serial)
+        || is_apex4_xinput_serial(serial)
+        || is_direwolf4_xinput_serial(serial)
+        || is_dongle_xinput_serial(serial)
 }
 
 /// Human-readable model name inferred from a wired XInput USB serial string.
 pub fn model_name_from_serial(serial: Option<&str>) -> &'static str {
     match serial {
         Some(s) if is_apex4_xinput_serial(s) => "Flydigi Apex 4",
+        Some(s) if is_direwolf4_xinput_serial(s) => "Flydigi Direwolf 4",
         Some(s) if is_dongle_xinput_serial(s) => "Flydigi controller (via dongle)",
         _ => "Flydigi Vader 4 Pro",
     }
@@ -279,7 +297,10 @@ impl GlobalSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_apex4_xinput_serial, is_supported_xinput_serial, is_vader4_xinput_serial};
+    use super::{
+        DEVICE_ID_DIREWOLF4, is_apex4_xinput_serial, is_direwolf4_device_id,
+        is_direwolf4_xinput_serial, is_supported_xinput_serial, is_vader4_xinput_serial,
+    };
 
     #[test]
     fn matches_both_usb_descriptor_and_windows_xinput_serial_formats() {
@@ -301,5 +322,17 @@ mod tests {
         assert!(is_supported_xinput_serial("Flydigi VADER3"), "2.4 GHz dongle");
         assert!(super::is_dongle_xinput_serial("Flydigi VADER3"));
         assert!(!super::is_dongle_xinput_serial("Flydigi APEX 4"));
+    }
+
+    #[test]
+    fn matches_direwolf4_xinput_serial_and_device_id() {
+        assert!(is_direwolf4_xinput_serial("Flydigi Direwolf 4"));
+        assert!(is_direwolf4_xinput_serial("FLYDIGI_DIREWOLF4"));
+        assert!(!is_direwolf4_xinput_serial("Flydigi VADER4"));
+        assert!(is_supported_xinput_serial("Flydigi Direwolf 4"));
+        assert!(is_supported_xinput_serial("FLYDIGI_DIREWOLF4"));
+        assert!(is_direwolf4_device_id(132));
+        assert!(is_direwolf4_device_id(DEVICE_ID_DIREWOLF4));
+        assert!(!is_direwolf4_device_id(84));
     }
 }

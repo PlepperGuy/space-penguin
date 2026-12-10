@@ -9,6 +9,7 @@ pub enum ControllerModel {
     #[default]
     Vader4Pro,
     Apex4,
+    Direwolf4,
     Unknown,
 }
 
@@ -76,6 +77,24 @@ impl ControllerModel {
                 has_func_global_settings: false,
                 has_apex4_settings: true,
             },
+            Self::Direwolf4 => ControllerCapabilities {
+                model: Self::Direwolf4,
+                display_name: "Flydigi Direwolf 4",
+                short_name: "Direwolf 4",
+                v30_layout: false,
+                has_c_z_buttons: false,
+                back_button_count: 2,
+                has_menu_button: false,
+                has_stick_circularity: true,
+                has_gyro: true,
+                has_gyro_curve: true,
+                has_force_feedback_triggers: false,
+                has_trigger_rumble: false,
+                has_rgb_lighting: false,
+                has_screen: false,
+                has_func_global_settings: true,
+                has_apex4_settings: false,
+            },
             Self::Unknown => ControllerCapabilities {
                 model: Self::Unknown,
                 display_name: "Flydigi Controller",
@@ -99,7 +118,7 @@ impl ControllerModel {
 
     /// Supported models shown in offline/mock model selectors.
     pub const fn all_supported() -> &'static [ControllerModel] {
-        &[Self::Vader4Pro, Self::Apex4]
+        &[Self::Vader4Pro, Self::Apex4, Self::Direwolf4]
     }
 }
 

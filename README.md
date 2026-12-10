@@ -1,10 +1,12 @@
 # Space Penguin — Linux Configurator for Flydigi Controllers
 
-**Space Penguin** (`spacepenguin` CLI + `spacepenguin-gui` desktop app) is an unofficial, Linux-first, cross-platform open-source alternative to Flydigi Space Station for configuring **Flydigi Vader 4 Pro** and **Flydigi Apex 4** onboard flash profiles over **wired USB** (XInput & DInput) and the **2.4 GHz wireless dongle**.
+**Space Penguin** (`spacepenguin` CLI + `spacepenguin-gui` desktop app) is an unofficial, Linux-first, cross-platform open-source alternative to Flydigi Space Station for configuring **Flydigi Vader 4 Pro**, **Flydigi Apex 4**, and **Flydigi Direwolf 4** onboard flash profiles over **wired USB** (XInput & DInput) and the **2.4 GHz wireless dongle**.
 
 > **Flydigi Apex 4:** Supported in **wired XInput mode** (USB serial `Flydigi APEX 4`, `DeviceId 84`). The Apex 4 uses a shorter `790`-byte (V3.0) profile layout, which `spacepenguin` detects automatically. `spacepenguin global` shows and changes the Apex 4's sleep timer (`--sleep 0|1|5|15|60|180`, 0 = never), quick profile switching (`--quick-switch true|false`), and screen status bar (`--status-bar true|false`). `spacepenguin trigger <left|right|both> <off|race|sniper|recoil|lock|vibration> [...]` applies a force-trigger effect live without saving it (`spacepenguin trigger reset` restores the profile's stored trigger settings). `spacepenguin screen upload <png|jpg|gif|bin>` uploads a custom 160×80 image or animation (up to 35 frames) to the controller's screen.
 >
 > **2.4 GHz Wireless Dongle:** Through Flydigi's 2.4 GHz receiver (`Flydigi VADER3`) you can read and back up profiles, change sleep timer / quick-switch, and apply live trigger effects. Saving profiles wirelessly is opt-in with `--wireless` (GUI: *"Allow profile writes over 2.4 GHz dongle"*); each wireless write is read back and verified (~7–13 s instead of ~1 s). The USB cable is the safer choice because the receiver occasionally resets after a save. Screen status bar changes and screen image uploads require a USB cable.
+>
+> **Flydigi Direwolf 4:** Supported over wired USB XInput and the 2.4 GHz wireless dongle (`045E:028E`, serial `Flydigi Direwolf 4`, `DeviceId 132`). Uses the full `840`-byte (V3.1) profile layout with `2` back buttons (`M1`/`M2`), gyro + response curve, grip rumble, and global settings (`spacepenguin global`) — with no RGB lighting or screen.
 
 Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** reads and writes the controller's **4 onboard flash profiles** directly so button mappings, stick/trigger tuning, hardware macros, gyro-to-stick, RGB lighting, rumble strength, and global settings run directly on the controller across Linux machines and Steam Deck without any background daemon.
 
@@ -16,7 +18,8 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 |---|---|---|
 | **Flydigi Vader 4 Pro** | Supported | Wired XInput (`V3.1` 840B), Wired DInput HID, 2.4 GHz dongle, 4 back paddles, C/Z, gyro curve, trigger rumble |
 | **Flydigi Apex 4** | Supported | Wired XInput (`V3.0` 790B), 2.4 GHz dongle, adaptive force-feedback triggers + live preview, 160×80 screen upload |
-| **Flydigi Direwolf 3** | Planned | Next up (hardware on hand — capability-driven UI already ready for 2 back paddles) |
+| **Flydigi Direwolf 4** | Supported | Wired XInput (`V3.1` 840B), 2.4 GHz dongle, 2 back buttons (`M1`/`M2`), gyro + curve, global settings |
+| **Flydigi Direwolf 3** | Planned | Capability-driven UI ready for 2 back paddles once hardware/protocol captures are available |
 | **Other Flydigi Models** | Contributions / Donations Welcome | Capability-driven architecture makes adding new models straightforward (see [Hardware Donations](#supporting-more-models--hardware-donations)) |
 
 ![Space Penguin GUI screenshot](docs/screenshot-gui.png)
@@ -41,10 +44,10 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 ## Features
 
 - **Button Remapping:** A/B/X/Y, LB/RB/LT/RT, LS/RS, D-Pad, Start/Select/Home/Menu, **C/Z**, and **M1–M4** paddles -> gamepad buttons, disabled/host-emulation stubs, onboard macros, and turbo (Hold / Toggle).
-- **Stick Tuning:** Inner/outer deadzones, Radial vs. Square circularity (Vader 4 Pro), and multi-point response curves.
+- **Stick Tuning:** Inner/outer deadzones, Radial vs. Square circularity (Vader 4 Pro, Direwolf 4), and multi-point response curves.
 - **Trigger Settings:** Deadzones, response curves, impulse trigger rumble (Vader 4 Pro), and Apex 4 adaptive force-feedback modes (`Normal`, `Race`, `Sniper`, `Recoil`, `Lock`, `Vibration`) with live *"Feel it now"* preview.
 - **Onboard Hardware Macros:** Up to 5 timed sequences (128-action budget) with `Once`, `HoldLoop`, and `ToggleLoop` trigger modes.
-- **Gyro / Motion Mapping:** Off, Left/Right stick emulation (standalone onboard), or Mouse mode *(host-side warning shown)*, with activation button, sensitivity, deadzone, racing mode, and curve (Vader 4 Pro).
+- **Gyro / Motion Mapping:** Off, Left/Right stick emulation (standalone onboard), or Mouse mode *(host-side warning shown)*, with activation button, sensitivity, deadzone, racing mode, and curve (Vader 4 Pro, Direwolf 4).
 - **Lighting, Screen & Global Settings:** RGB `NewLedConfig` (`Off`, `Static`, `Breathing`, `Rainbow`, `Reactive`), grip & trigger rumble levels, Apex 4 160×80 PNG/JPEG/GIF/raw `.bin` screen image upload, controller settings, and Slots `1`–`4`.
 
 > **Host-Emulation Note:** Keyboard/mouse button actions (`KEY:...` / `MOUSE:...`) and gyro-to-mouse (`gyro.output_mode = "mouse"`) are host-side Space Station features. When applied to onboard flash, `spacepenguin` warns clearly on stderr and inside the GUI.
@@ -58,7 +61,7 @@ Unlike host-side remappers (`input-remapper`, Steam Input), **Space Penguin** re
 
 ## Connection Modes: Linux vs. Windows
 
-- **Linux:** Supports **Wired DInput HID** (`0x04B4:2410/2411/2412/2414`, `0x04B5:2413/2415` via `hidapi`/`hidraw`), **Wired XInput** (`0x045E:028E`, USB serial `Flydigi VADER4` / `FLYDIGI_VADER4` / `Flydigi APEX 4` via `rusb`/`libusb` Interrupt endpoints on interface `0`), and the **2.4 GHz Wireless Dongle** (`0x045E:028E`, serial `Flydigi VADER3`).
+- **Linux:** Supports **Wired DInput HID** (`0x04B4:2410/2411/2412/2414`, `0x04B5:2413/2415` via `hidapi`/`hidraw`), **Wired XInput** (`0x045E:028E`, USB serial `Flydigi VADER4` / `FLYDIGI_VADER4` / `Flydigi APEX 4` / `Flydigi Direwolf 4` via `rusb`/`libusb` Interrupt endpoints on interface `0`), and the **2.4 GHz Wireless Dongle** (`0x045E:028E`, serial `Flydigi VADER3` or `Flydigi Direwolf 4`).
 - **Windows:** Supports **Wired DInput HID** directly via `hidapi` without admin privileges or kernel filter drivers. Wired XInput on Windows uses Microsoft `xusb22` composite drivers (`IG_00`), so switch to wired DInput mode when using `spacepenguin` on Windows.
 
 ## Build, Install & Test
@@ -134,7 +137,7 @@ spacepenguin slot 2
 
 # Read or update controller-wide settings
 spacepenguin global
-spacepenguin global --polling-rate 1000 --sleep 15 --stick-resolution 12        # Vader 4 Pro
+spacepenguin global --polling-rate 1000 --sleep 15 --stick-resolution 12        # Vader 4 Pro / Direwolf 4
 spacepenguin global --sleep 60 --quick-switch true --status-bar true          # Apex 4
 
 # Live force-trigger preview & screen upload (Apex 4)

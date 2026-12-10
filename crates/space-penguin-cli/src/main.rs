@@ -132,8 +132,8 @@ enum Commands {
     /// Read or update controller-wide hardware settings
     ///
     /// Apex 4: --sleep (0, 1, 5, 15, 60, 180 min; 0 = never), --quick-switch, --status-bar.
-    /// Vader 4 Pro: --polling-rate, --sleep, --stick-resolution, --anti-jitter, --auto-correct,
-    /// --rebounce.
+    /// Vader 4 Pro / Direwolf 4: --polling-rate, --sleep, --stick-resolution, --anti-jitter,
+    /// --auto-correct, --rebounce.
     Global {
         #[arg(long, value_name = "HZ")]
         polling_rate: Option<u16>,

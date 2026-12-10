@@ -12,8 +12,8 @@ use crate::protocol::{
     Apex4Settings,
     CHUNK_DATA_LEN, DINPUT_VENDOR_INTERFACE_INDEX, GlobalSettings, NEW_LED_LEN, NEW_LED_PACKAGES,
     PID_XINPUT, RESPONSE_LEN, RawFlashBlob, V31_CONFIG_READ_LEN, V31_CONFIG_WRITE_LEN,
-    V31_READ_PACKAGES, V31_WRITE_PACKAGES, VID_XINPUT, is_apex4_device_id, is_dinput_vid_pid,
-    is_vader4_device_id,
+    V31_READ_PACKAGES, V31_WRITE_PACKAGES, VID_XINPUT, is_apex4_device_id,
+    is_direwolf4_device_id, is_dinput_vid_pid, is_vader4_device_id,
 };
 use crate::{Error, Result};
 
@@ -218,6 +218,9 @@ impl DInputHidTransport {
                         if is_apex4_device_id(device_id) {
                             self.info.controller_model = ControllerModel::Apex4;
                             self.info.model = format!("Flydigi Apex 4 (DeviceId {device_id})");
+                        } else if is_direwolf4_device_id(device_id) {
+                            self.info.controller_model = ControllerModel::Direwolf4;
+                            self.info.model = format!("Flydigi Direwolf 4 (DeviceId {device_id})");
                         } else if is_vader4_device_id(device_id) {
                             self.info.controller_model = ControllerModel::Vader4Pro;
                         } else {
@@ -354,6 +357,10 @@ impl ControllerTransport for DInputHidTransport {
         }
         let config_bytes = reassemble_chunks(&cfg_chunks, V31_WRITE_PACKAGES, "config")?;
 
+        if !self.info.capabilities().has_rgb_lighting {
+            return Ok(RawFlashBlob::new(config_bytes));
+        }
+
         self.send_safe(&dinput::cmd_read_led(slot_idx))?;
         let mut led_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
         let led_deadline = Instant::now() + TRANSFER_TIMEOUT;
@@ -410,26 +417,29 @@ impl ControllerTransport for DInputHidTransport {
             })?;
         }
 
-        if let Some(led) = &blob.led_bytes {
-            if led.len() == NEW_LED_LEN {
-                std::thread::sleep(Duration::from_millis(500));
-                self.send_safe(&dinput::cmd_start_write_led(
-                    slot_idx,
-                    NEW_LED_PACKAGES as u8,
-                ))?;
-                self.await_ack(QUERY_TIMEOUT, |r| {
-                    matches!(r, dinput::DInputResponse::StartWriteLedAck)
-                })?;
+        std::thread::sleep(Duration::from_millis(500));
 
-                for (idx, slice) in led.chunks_exact(CHUNK_DATA_LEN).enumerate() {
-                    let mut chunk = [0u8; CHUNK_DATA_LEN];
-                    chunk.copy_from_slice(slice);
-                    let pkg_idx = idx as u8;
-                    let expected_ack = pkg_idx.saturating_add(1);
-                    let pkt = dinput::cmd_write_led_chunk(pkg_idx, &chunk);
-                    self.send_chunk_with_retry("LED", pkg_idx, &pkt, |r| {
-                        matches!(r, dinput::DInputResponse::WriteLedChunkAck { pkg_idx: p } if *p == expected_ack)
+        if self.info.capabilities().has_rgb_lighting {
+            if let Some(led) = &blob.led_bytes {
+                if led.len() == NEW_LED_LEN {
+                    self.send_safe(&dinput::cmd_start_write_led(
+                        slot_idx,
+                        NEW_LED_PACKAGES as u8,
+                    ))?;
+                    self.await_ack(QUERY_TIMEOUT, |r| {
+                        matches!(r, dinput::DInputResponse::StartWriteLedAck)
                     })?;
+
+                    for (idx, slice) in led.chunks_exact(CHUNK_DATA_LEN).enumerate() {
+                        let mut chunk = [0u8; CHUNK_DATA_LEN];
+                        chunk.copy_from_slice(slice);
+                        let pkg_idx = idx as u8;
+                        let expected_ack = pkg_idx.saturating_add(1);
+                        let pkt = dinput::cmd_write_led_chunk(pkg_idx, &chunk);
+                        self.send_chunk_with_retry("LED", pkg_idx, &pkt, |r| {
+                            matches!(r, dinput::DInputResponse::WriteLedChunkAck { pkg_idx: p } if *p == expected_ack)
+                        })?;
+                    }
                 }
             }
         }

@@ -9,7 +9,7 @@ use crate::protocol::{
     CHUNK_DATA_LEN, GlobalSettings, NEW_LED_LEN, NEW_LED_PACKAGES, PID_XINPUT, RESPONSE_LEN,
     RawFlashBlob, V30_CONFIG_LEN, V30_PACKAGES, V31_CONFIG_READ_LEN, V31_CONFIG_WRITE_LEN,
     V31_READ_PACKAGES, V31_WRITE_PACKAGES, VID_XINPUT, is_apex4_device_id, is_apex4_xinput_serial,
-    is_vader4_device_id,
+    is_direwolf4_device_id, is_direwolf4_xinput_serial, is_vader4_device_id,
 };
 use crate::{Error, Result};
 
@@ -75,6 +75,8 @@ impl<P: XInputPipe> XInputSession<P> {
             .is_some_and(crate::protocol::is_dongle_xinput_serial);
         let initial_model = if v30_layout {
             ControllerModel::Apex4
+        } else if serial.as_deref().is_some_and(is_direwolf4_xinput_serial) {
+            ControllerModel::Direwolf4
         } else if via_dongle {
             ControllerModel::Unknown
         } else {
@@ -134,11 +136,16 @@ impl<P: XInputPipe> XInputSession<P> {
         }
         let is_apex4 = is_apex4_device_id(device_id)
             || self.info.serial.as_deref().is_some_and(is_apex4_xinput_serial);
+        let is_direwolf4 = is_direwolf4_device_id(device_id)
+            || self.info.serial.as_deref().is_some_and(is_direwolf4_xinput_serial);
         self.v30_layout = is_apex4;
         let suffix = if self.via_dongle { ", via dongle" } else { "" };
         if is_apex4 {
             self.info.controller_model = ControllerModel::Apex4;
             self.info.model = format!("Flydigi Apex 4 (DeviceId {device_id}{suffix})");
+        } else if is_direwolf4 {
+            self.info.controller_model = ControllerModel::Direwolf4;
+            self.info.model = format!("Flydigi Direwolf 4 (DeviceId {device_id}{suffix})");
         } else if is_vader4_device_id(device_id) {
             self.info.controller_model = ControllerModel::Vader4Pro;
             if self.via_dongle {
@@ -149,7 +156,7 @@ impl<P: XInputPipe> XInputSession<P> {
             self.info.model = format!("Flydigi Controller (DeviceId {device_id}{suffix})");
         }
         if self.via_dongle {
-            self.known_model = is_apex4 || is_vader4_device_id(device_id);
+            self.known_model = is_apex4 || is_direwolf4 || is_vader4_device_id(device_id);
         }
         if let Ok(slot) = Slot::try_from(active_slot_idx.saturating_add(1)) {
             self.info.active_slot = slot;
@@ -258,10 +265,13 @@ impl<P: XInputPipe> XInputSession<P> {
         )))
     }
 
-    /// Apex 4 makes any slot it reads or writes the active profile. Returns the slot index
-    /// that was active beforehand so it can be switched back; `None` on other models.
+    /// Apex 4 and Direwolf 4 make any slot they read or write the active profile. Returns the slot
+    /// index that was active beforehand so it can be switched back; `None` on other models.
     fn active_slot_idx_before_transfer(&mut self) -> Option<u8> {
-        if !self.v30_layout {
+        if !matches!(
+            self.info.controller_model,
+            ControllerModel::Apex4 | ControllerModel::Direwolf4
+        ) {
             return None;
         }
         self.request(&xinput::cmd_gamepad_info(), |resp| match *resp {
@@ -359,7 +369,9 @@ impl<P: XInputPipe> XInputSession<P> {
         let bytes_ok = back.bytes.len() >= write_len
             && blob.bytes.len() >= write_len
             && back.bytes[..write_len] == blob.bytes[..write_len];
-        let led_ok = blob.led_bytes.is_none() || back.led_bytes == blob.led_bytes;
+        let led_ok = !self.info.capabilities().has_rgb_lighting
+            || blob.led_bytes.is_none()
+            || back.led_bytes == blob.led_bytes;
         if bytes_ok && led_ok {
             Ok(())
         } else {
@@ -369,7 +381,10 @@ impl<P: XInputPipe> XInputSession<P> {
 
     /// Status byte the controller returns in `SwitchConfigAck` on success.
     fn switch_ok_status(&self) -> u8 {
-        if self.v30_layout { 1 } else { 0 }
+        match self.info.controller_model {
+            ControllerModel::Apex4 | ControllerModel::Direwolf4 => 1,
+            _ => 0,
+        }
     }
 
     fn read_raw_slot_inner(&mut self, slot: Slot) -> Result<RawFlashBlob> {
@@ -401,6 +416,10 @@ impl<P: XInputPipe> XInputSession<P> {
             }
         }
         let config_bytes = reassemble_chunks(&cfg_chunks, min_packages, "config")?;
+
+        if !self.info.capabilities().has_rgb_lighting {
+            return Ok(RawFlashBlob::new(config_bytes));
+        }
 
         self.send_safe(&xinput::cmd_read_led(slot_idx))?;
         let mut led_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
@@ -469,27 +488,32 @@ impl<P: XInputPipe> XInputSession<P> {
             })?;
         }
 
-        if let Some(led) = &blob.led_bytes {
-            if led.len() == NEW_LED_LEN {
-                if !CONFIG_TO_LED_SETTLE.is_zero() {
-                    std::thread::sleep(CONFIG_TO_LED_SETTLE);
-                }
-                trace(|| "start LED write".to_string());
-                self.send_until_ack(
-                    "start LED write",
-                    &xinput::cmd_start_write_led(slot_idx, NEW_LED_PACKAGES as u8),
-                    |r| matches!(r, xinput::XInputResponse::StartWriteLedAck),
-                )?;
+        // Wait for the MCU to commit the config block before starting an LED write or
+        // switching back to the previous active slot (Direwolf 4 skips LED writes).
+        if !CONFIG_TO_LED_SETTLE.is_zero() {
+            std::thread::sleep(CONFIG_TO_LED_SETTLE);
+        }
 
-                for (idx, slice) in led.chunks_exact(CHUNK_DATA_LEN).enumerate() {
-                    let mut chunk = [0u8; CHUNK_DATA_LEN];
-                    chunk.copy_from_slice(slice);
-                    let pkg_idx = idx as u8;
-                    let expected_ack = pkg_idx.saturating_add(1);
-                    let pkt = xinput::cmd_write_led_chunk(pkg_idx, &chunk);
-                    self.send_chunk_with_retry("LED", pkg_idx, &pkt, |r| {
-                        matches!(r, xinput::XInputResponse::WriteLedChunkAck { pkg_idx: p } if *p == expected_ack)
-                    })?;
+        if self.info.capabilities().has_rgb_lighting {
+            if let Some(led) = &blob.led_bytes {
+                if led.len() == NEW_LED_LEN {
+                    trace(|| "start LED write".to_string());
+                    self.send_until_ack(
+                        "start LED write",
+                        &xinput::cmd_start_write_led(slot_idx, NEW_LED_PACKAGES as u8),
+                        |r| matches!(r, xinput::XInputResponse::StartWriteLedAck),
+                    )?;
+
+                    for (idx, slice) in led.chunks_exact(CHUNK_DATA_LEN).enumerate() {
+                        let mut chunk = [0u8; CHUNK_DATA_LEN];
+                        chunk.copy_from_slice(slice);
+                        let pkg_idx = idx as u8;
+                        let expected_ack = pkg_idx.saturating_add(1);
+                        let pkt = xinput::cmd_write_led_chunk(pkg_idx, &chunk);
+                        self.send_chunk_with_retry("LED", pkg_idx, &pkt, |r| {
+                            matches!(r, xinput::XInputResponse::WriteLedChunkAck { pkg_idx: p } if *p == expected_ack)
+                        })?;
+                    }
                 }
             }
         }
@@ -940,12 +964,13 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::protocol::{DEVICE_ID_APEX4, DEVICE_ID_VADER4, XINPUT_PREFIX};
+    use crate::protocol::{DEVICE_ID_APEX4, DEVICE_ID_DIREWOLF4, DEVICE_ID_VADER4, XINPUT_PREFIX};
 
     struct MockXInputPipe {
         tx_log: Vec<Vec<u8>>,
         rx_queue: VecDeque<[u8; RESPONSE_LEN]>,
         device_id: u8,
+        wired: u8,
         config_packages: usize,
         /// Apex 4 settings state: (sleep minutes, quick-switch, status bar raw byte)
         apex_settings: (u8, u8, u8),
@@ -957,6 +982,7 @@ mod tests {
                 tx_log: Vec::new(),
                 rx_queue: VecDeque::new(),
                 device_id: DEVICE_ID_VADER4,
+                wired: 1,
                 config_packages: V31_READ_PACKAGES,
                 apex_settings: (15, 0, 0),
             }
@@ -966,6 +992,15 @@ mod tests {
             Self {
                 device_id: DEVICE_ID_APEX4,
                 config_packages: V30_PACKAGES,
+                ..Self::new()
+            }
+        }
+
+        fn direwolf4(wired: bool) -> Self {
+            Self {
+                device_id: DEVICE_ID_DIREWOLF4,
+                wired: u8::from(wired),
+                config_packages: V31_READ_PACKAGES,
                 ..Self::new()
             }
         }
@@ -987,7 +1022,7 @@ mod tests {
             match sub {
                 16 => self.push_resp(
                     16,
-                    &[self.device_id, 0xAA, 0xBB, 0xCC, 0xDD, 0x59, 0x69, 100, 1, 1, 1, 2],
+                    &[self.device_id, 0xAA, 0xBB, 0xCC, 0xDD, 0x59, 0x69, 100, 1, self.wired, 1, 2],
                 ),
                 33 => {
                     for idx in 0..self.config_packages as u8 {
@@ -1022,7 +1057,11 @@ mod tests {
                     2 => self.push_resp(80, &[2, 0x00, 0x2A, cmd[3]]),
                     3 => self.push_resp(80, &[3, 1]),
                     5 => {
-                        let ok = if self.device_id == DEVICE_ID_APEX4 { 1 } else { 0 };
+                        let ok = if matches!(self.device_id, DEVICE_ID_APEX4 | DEVICE_ID_DIREWOLF4) {
+                            1
+                        } else {
+                            0
+                        };
                         self.push_resp(80, &[5, ok]);
                     }
                     7 => self.push_resp(80, &[7, 1, 0, 0, 15, 1, 2, 3, 14, 0, 1]),
@@ -1248,6 +1287,92 @@ mod tests {
         session
             .write_raw_slot(Slot::Slot1, &short_blob)
             .expect("830B write should verify against 840B readback");
+    }
+
+    #[test]
+    fn xinput_session_handles_direwolf4_wired_v31_without_led() {
+        let mut session = XInputSession::new(
+            MockXInputPipe::direwolf4(true),
+            Some("Flydigi Direwolf 4".into()),
+        );
+        let info = session.device_info().expect("device_info");
+        assert_eq!(info.controller_model, ControllerModel::Direwolf4);
+        assert_eq!(info.model, "Flydigi Direwolf 4 (DeviceId 132)");
+        assert_eq!(info.mode, ConnectionMode::WiredXInput);
+
+        let blob = session.read_raw_slot(Slot::Slot1).expect("read_raw_slot");
+        assert_eq!(blob.bytes.len(), V31_CONFIG_READ_LEN);
+        assert_eq!(blob.led_bytes, None);
+
+        // Even if a generic profile blob includes LED bytes, Direwolf 4 must never emit LED commands.
+        let blob_with_led = RawFlashBlob::with_led(blob.bytes.clone(), vec![0xAA; NEW_LED_LEN]);
+        session
+            .write_raw_slot(Slot::Slot1, &blob_with_led)
+            .expect("write_raw_slot");
+
+        assert!(
+            !session
+                .pipe
+                .tx_log
+                .iter()
+                .any(|p| matches!(p[1], 38 | 41 | 42)),
+            "Direwolf 4 must not send LED read/write commands"
+        );
+
+        // Mock reports Slot 3 active; touching Slot 1 must switch back to it (idx 2).
+        let switch_backs = session
+            .pipe
+            .tx_log
+            .iter()
+            .filter(|p| p[1] == 80 && p[2] == 5 && p[3] == 2)
+            .count();
+        assert_eq!(switch_backs, 2, "one switch-back after the read, one after the write");
+
+        // Direwolf 4 acknowledges a successful switch with status 1.
+        session.set_active_slot(Slot::Slot4).expect("set_active_slot");
+        assert_eq!(session.device_info().unwrap().active_slot, Slot::Slot4);
+
+        let gs = session
+            .read_global_settings()
+            .expect("read_global_settings")
+            .expect("Some(gs)");
+        session
+            .write_global_settings(&gs)
+            .expect("write_global_settings");
+        assert!(session.pipe.tx_log.iter().any(|p| p[1] == 80 && p[2] == 10 && p[3] == 2));
+    }
+
+    #[test]
+    fn xinput_session_handles_direwolf4_via_dongle() {
+        let mut session = XInputSession::new(
+            MockXInputPipe::direwolf4(false),
+            Some("Flydigi Direwolf 4".into()),
+        );
+        let info = session.device_info().expect("device_info");
+        assert_eq!(info.controller_model, ControllerModel::Direwolf4);
+        assert_eq!(info.model, "Flydigi Direwolf 4 (DeviceId 132, via dongle)");
+        assert_eq!(info.mode, ConnectionMode::WirelessDongle);
+
+        let blob = session.read_raw_slot(Slot::Slot1).expect("read over dongle");
+        assert_eq!(blob.bytes.len(), V31_CONFIG_READ_LEN);
+        assert_eq!(blob.led_bytes, None);
+
+        // Refused unless the user opted in.
+        assert!(session.write_raw_slot(Slot::Slot1, &blob).is_err());
+
+        session.allow_wireless_writes(true);
+        let blob_with_led = RawFlashBlob::with_led(blob.bytes.clone(), vec![0xAA; NEW_LED_LEN]);
+        session
+            .write_raw_slot(Slot::Slot1, &blob_with_led)
+            .expect("write over dongle");
+        assert!(
+            !session
+                .pipe
+                .tx_log
+                .iter()
+                .any(|p| matches!(p[1], 38 | 41 | 42)),
+            "Direwolf 4 dongle must not send LED commands"
+        );
     }
 }
 
