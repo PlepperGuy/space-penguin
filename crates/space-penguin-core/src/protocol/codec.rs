@@ -4,10 +4,10 @@ use super::{
 };
 use crate::model::{
     BasicConfig, ButtonAction, ButtonMapping, ButtonsConfig, CircularityMode, CurvePoint,
-    GyroActivation, GyroConfig, GyroOutputMode, LedMode, LightingConfig, MacroDefinition,
-    MacroStep, MacroTriggerMode, MacrosConfig, PhysicalButton, Profile, RgbColor, RumbleConfig,
-    ForceFeedback, Slot, StickConfig, SticksConfig, TriggerConfig, TriggersConfig, TurboConfig,
-    TurboMode,
+    DEFAULT_MACRO_LOOP_INTERVAL, ForceFeedback, GyroActivation, GyroConfig, GyroOutputMode,
+    LedMode, LightingConfig, MacroDefinition, MacroStep, MacroTriggerMode, MacrosConfig,
+    PhysicalButton, Profile, RgbColor, RumbleConfig, Slot, StickConfig, SticksConfig,
+    TriggerConfig, TriggersConfig, TurboConfig, TurboMode,
 };
 use crate::{Error, Result};
 
@@ -54,6 +54,24 @@ impl FlydigiCodec {
             warnings.push(
                 "gyro.output_mode = mouse requires host-side emulation (use right_stick or left_stick for standalone onboard gyro)".into(),
             );
+        }
+        warnings
+    }
+
+    /// Returns warnings for macro features that cannot be faithfully represented in the
+    /// controller's onboard step table.
+    pub fn macro_encoding_warnings(profile: &Profile) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for def in &profile.macros.definitions {
+            let trailing_ms = def.trailing_wait_ms();
+            if trailing_ms > 0 {
+                warnings.push(format!(
+                    "macro {} ('{}') ends with a {trailing_ms} ms Wait after its last Press/Release; \
+                     Flydigi's step table only stores waits before an action, so this trailing wait is dropped. \
+                     Use loop_interval (V3.1 MacroRepeat, 10 ms units), move the wait to the start, or append a trailing Release.",
+                    def.id, def.name
+                ));
+            }
         }
         warnings
     }
@@ -234,7 +252,12 @@ impl ProfileCodec for FlydigiCodec {
             swap_ab_xy: false,
         };
 
-        let macros = decode_macros(&d[230..768]);
+        let macro_repeat = if d.len() >= V31_CONFIG_WRITE_LEN {
+            &d[820..830]
+        } else {
+            &[]
+        };
+        let macros = decode_macros(&d[230..768], macro_repeat);
         let buttons = decode_key_mappings(&d[13..109], &macros, &d[230..768]);
 
         // V3.0 (Apex 4) slots have no extra stick block; 0xFF means "absent" to `decode_stick`.
@@ -1169,7 +1192,7 @@ fn encode_macros(
             MacroTriggerMode::ToggleLoop => 3,
         };
         encoded_macros.push((trigger_btn, trigger_type, steps));
-        repeat_dst[idx] = 3;
+        repeat_dst[idx] = def.loop_interval.min(254);
     }
     if total_actions > MAX_MACRO_ACTIONS {
         return Err(Error::Validation(format!(
@@ -1219,7 +1242,7 @@ fn encode_macros(
     Ok(())
 }
 
-fn decode_macros(src: &[u8]) -> MacrosConfig {
+fn decode_macros(src: &[u8], repeat_src: &[u8]) -> MacrosConfig {
     let count = src[0] as usize;
     if !(1..=5).contains(&count) {
         return MacrosConfig::default();
@@ -1272,10 +1295,16 @@ fn decode_macros(src: &[u8]) -> MacrosConfig {
 
         if !steps.is_empty() {
             let id = (definitions.len() + 1) as u8;
+            let loop_interval = repeat_src
+                .get(i)
+                .copied()
+                .filter(|&v| v != 0xFF)
+                .unwrap_or(DEFAULT_MACRO_LOOP_INTERVAL);
             definitions.push(MacroDefinition {
                 id,
                 name: format!("Macro {id}"),
                 trigger_mode,
+                loop_interval,
                 steps,
             });
         }
@@ -1431,6 +1460,7 @@ mod tests {
                         id: 1,
                         name: "Macro 1".into(),
                         trigger_mode: MacroTriggerMode::HoldLoop,
+                        loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                         steps: vec![
                             MacroStep::Press {
                                 button: PhysicalButton::A,
@@ -1445,6 +1475,7 @@ mod tests {
                         id: 2,
                         name: "Macro 2".into(),
                         trigger_mode: MacroTriggerMode::ToggleLoop,
+                        loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                         steps: vec![
                             MacroStep::Press {
                                 button: PhysicalButton::Rb,
@@ -1766,6 +1797,7 @@ mod tests {
                 id: 1,
                 name: "Macro 1".into(),
                 trigger_mode: MacroTriggerMode::HoldLoop,
+                loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                 steps: vec![
                     MacroStep::Press {
                         button: PhysicalButton::A,
@@ -1797,7 +1829,129 @@ mod tests {
             .map(|s| u16::from_le_bytes([dst[10 + s * 4], dst[11 + s * 4]]))
             .collect();
         assert_eq!(ticks, vec![0, 5, 8, 10]);
-        assert_eq!(decode_macros(&dst).definitions[0].steps, macros.definitions[0].steps);
+        assert_eq!(
+            decode_macros(&dst, &repeat).definitions[0].steps,
+            macros.definitions[0].steps
+        );
+    }
+
+    #[test]
+    fn macro_loop_interval_roundtrips_in_v31_macro_repeat_block() {
+        let codec = FlydigiCodec;
+        let mut profile = Profile::default();
+        profile.buttons.mappings = vec![
+            ButtonMapping {
+                physical: PhysicalButton::M1,
+                action: ButtonAction::Macro { id: 1 },
+                turbo: None,
+            },
+            ButtonMapping {
+                physical: PhysicalButton::M2,
+                action: ButtonAction::Macro { id: 2 },
+                turbo: None,
+            },
+        ];
+        profile.macros.definitions = vec![
+            MacroDefinition {
+                id: 1,
+                name: "Macro 1".into(),
+                trigger_mode: MacroTriggerMode::ToggleLoop,
+                loop_interval: 41,
+                steps: vec![
+                    MacroStep::Press {
+                        button: PhysicalButton::Lb,
+                    },
+                    MacroStep::WaitMs { ms: 150 },
+                    MacroStep::Release {
+                        button: PhysicalButton::Lb,
+                    },
+                ],
+            },
+            MacroDefinition {
+                id: 2,
+                name: "Macro 2".into(),
+                trigger_mode: MacroTriggerMode::HoldLoop,
+                loop_interval: 12,
+                steps: vec![MacroStep::Press {
+                    button: PhysicalButton::A,
+                }],
+            },
+        ];
+
+        let blob = codec.encode_profile(&profile).expect("encode");
+        assert_eq!(blob.bytes[820], 41);
+        assert_eq!(blob.bytes[821], 12);
+        assert_eq!(&blob.bytes[822..830], &[0xFF; 8]);
+
+        let decoded = codec.decode_profile(&blob).expect("decode");
+        assert_eq!(decoded.macros.definitions[0].loop_interval, 41);
+        assert_eq!(decoded.macros.definitions[1].loop_interval, 12);
+    }
+
+    #[test]
+    fn changing_only_loop_interval_updates_macro_repeat_on_base() {
+        let codec = FlydigiCodec;
+        let mut profile = Profile::default();
+        profile.buttons.mappings = vec![ButtonMapping {
+            physical: PhysicalButton::M1,
+            action: ButtonAction::Macro { id: 1 },
+            turbo: None,
+        }];
+        profile.macros.definitions = vec![MacroDefinition {
+            id: 1,
+            name: "Macro 1".into(),
+            trigger_mode: MacroTriggerMode::ToggleLoop,
+            loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
+            steps: vec![
+                MacroStep::Press {
+                    button: PhysicalButton::Lb,
+                },
+                MacroStep::WaitMs { ms: 150 },
+                MacroStep::Release {
+                    button: PhysicalButton::Lb,
+                },
+            ],
+        }];
+
+        let base = codec.encode_profile(&profile).expect("encode base");
+        assert_eq!(base.bytes[820], 3);
+
+        profile.macros.definitions[0].loop_interval = 40;
+        let updated = codec
+            .encode_profile_onto(&profile, Some(&base))
+            .expect("re-encode");
+        assert_eq!(updated.bytes[820], 40);
+        let decoded = codec.decode_profile(&updated).expect("decode");
+        assert_eq!(decoded.macros.definitions[0].loop_interval, 40);
+    }
+
+    #[test]
+    fn macro_encoding_warnings_flags_trailing_wait() {
+        let mut profile = Profile::default();
+        profile.macros.definitions = vec![MacroDefinition {
+            id: 1,
+            name: "defence".into(),
+            trigger_mode: MacroTriggerMode::ToggleLoop,
+            loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
+            steps: vec![
+                MacroStep::Press {
+                    button: PhysicalButton::Lb,
+                },
+                MacroStep::WaitMs { ms: 150 },
+                MacroStep::Release {
+                    button: PhysicalButton::Lb,
+                },
+                MacroStep::WaitMs { ms: 405 },
+            ],
+        }];
+        assert_eq!(profile.macros.definitions[0].trailing_wait_ms(), 405);
+        let warnings = FlydigiCodec::macro_encoding_warnings(&profile);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("405 ms"));
+
+        profile.macros.definitions[0].steps.pop();
+        assert_eq!(profile.macros.definitions[0].trailing_wait_ms(), 0);
+        assert!(FlydigiCodec::macro_encoding_warnings(&profile).is_empty());
     }
 
     #[test]
@@ -1810,6 +1964,7 @@ mod tests {
                 id: 1,
                 name: "Too long".into(),
                 trigger_mode: MacroTriggerMode::Once,
+                loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                 steps: vec![step; MAX_MACRO_ACTIONS + 1],
             }],
         };
@@ -1921,6 +2076,7 @@ mod tests {
                 id,
                 name: format!("M{id}"),
                 trigger_mode: MacroTriggerMode::Once,
+                loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                 steps: vec![MacroStep::Press {
                     button: PhysicalButton::A,
                 }],

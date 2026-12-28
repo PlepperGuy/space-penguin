@@ -492,6 +492,9 @@ fn run(cli: Cli) -> Result<()> {
             for note in FlydigiCodec::host_emulation_warnings(&profile) {
                 eprintln!("note: {note}");
             }
+            for note in FlydigiCodec::macro_encoding_warnings(&profile) {
+                eprintln!("warning: {note}");
+            }
             if dry_run {
                 let encoded = FlydigiCodec.encode_profile(&profile)?;
                 let archive = encoded.to_archive_bytes();
