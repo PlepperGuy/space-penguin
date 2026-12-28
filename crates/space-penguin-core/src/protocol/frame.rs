@@ -492,23 +492,6 @@ pub mod dinput {
             return None;
         }
 
-        if buf[3] == 80 {
-            return match buf[4] {
-                2 => Some(DInputResponse::ReadRandomAck {
-                    rand_id: u16::from_be_bytes([buf[5], buf[6]]),
-                    slot_idx: buf[7],
-                }),
-                3 => Some(DInputResponse::SaveFlashAck { ok: buf[5] == 1 }),
-                5 => Some(DInputResponse::SwitchConfigAck { ok: buf[5] == 0 }),
-                6 => {
-                    let mut raw = [0u8; 10];
-                    raw.copy_from_slice(&buf[5..15]);
-                    Some(DInputResponse::FuncSettings { raw })
-                }
-                _ => None,
-            };
-        }
-
         match buf[15] {
             236 => {
                 let mut mac = [0u8; 4];
@@ -545,10 +528,36 @@ pub mod dinput {
                     data,
                 })
             }
-            234 | 239 => Some(DInputResponse::StartWriteConfigAck),
+            234 | 239 => {
+                if buf[3] == 0xFF || buf[3] == 0 {
+                    Some(DInputResponse::StartWriteConfigAck)
+                } else {
+                    Some(DInputResponse::WriteConfigChunkAck { pkg_idx: buf[3] })
+                }
+            }
             34 => Some(DInputResponse::WriteConfigChunkAck { pkg_idx: buf[3] }),
-            231 | 230 => Some(DInputResponse::StartWriteLedAck),
+            231 | 230 => {
+                if buf[3] == 0xFF || buf[3] == 0 {
+                    Some(DInputResponse::StartWriteLedAck)
+                } else {
+                    Some(DInputResponse::WriteLedChunkAck { pkg_idx: buf[3] })
+                }
+            }
             51 => Some(DInputResponse::WriteLedChunkAck { pkg_idx: buf[3] }),
+            0 if buf[3] == 80 && buf[1] != 0xFE => match buf[4] {
+                2 => Some(DInputResponse::ReadRandomAck {
+                    rand_id: u16::from_be_bytes([buf[5], buf[6]]),
+                    slot_idx: buf[7],
+                }),
+                3 => Some(DInputResponse::SaveFlashAck { ok: buf[5] == 1 }),
+                5 => Some(DInputResponse::SwitchConfigAck { ok: buf[5] == 0 }),
+                6 => {
+                    let mut raw = [0u8; 10];
+                    raw.copy_from_slice(&buf[5..15]);
+                    Some(DInputResponse::FuncSettings { raw })
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -736,6 +745,165 @@ mod tests {
                 firmware_version: "4.1.2.3".into(),
                 battery: 95,
             })
+        );
+    }
+
+    #[test]
+    fn dinput_chunk_80_does_not_collide_with_0x50_commands() {
+        // Config chunk index 80 (0x50) captured from Vader 4 Pro FW 6.9.3.3.
+        let mut chunk80 = [0u8; RESPONSE_LEN];
+        chunk80[0] = 0x04;
+        chunk80[1] = 0xFF;
+        chunk80[2] = 0xF0;
+        chunk80[3] = 80;
+        chunk80[4] = 0xFF;
+        chunk80[5..15].copy_from_slice(&[0x00, 0x00, 0x00, 0x32, 0x3E, 0x4B, 0x57, 0x64, 0x70, 0x7D]);
+        chunk80[15] = 235;
+        assert_eq!(
+            dinput::parse_response(&chunk80),
+            Some(dinput::DInputResponse::ConfigChunk {
+                pkg_idx: 80,
+                data: [0x00, 0x00, 0x00, 0x32, 0x3E, 0x4B, 0x57, 0x64, 0x70, 0x7D],
+            })
+        );
+
+        // WriteConfigChunkAck for chunk 79 has expected_ack = 80 (0x50).
+        let mut ack80 = [0u8; RESPONSE_LEN];
+        ack80[0] = 0x04;
+        ack80[1] = 0xFF;
+        ack80[2] = 0xF0;
+        ack80[3] = 80;
+        ack80[15] = 34;
+        assert_eq!(
+            dinput::parse_response(&ack80),
+            Some(dinput::DInputResponse::WriteConfigChunkAck { pkg_idx: 80 })
+        );
+
+        // True 0x50 replies have buf[15] == 0 and buf[1] != 0xFE.
+        let mut func = [0u8; RESPONSE_LEN];
+        func[0] = 0x04;
+        func[1] = 0xFF;
+        func[2] = 0xF0;
+        func[3] = 80;
+        func[4] = 6;
+        func[5..15].copy_from_slice(&[0x00, 0x00, 0x00, 0x0F, 0x00, 0x01, 0x02, 0x11, 0x01, 0x00]);
+        assert_eq!(
+            dinput::parse_response(&func),
+            Some(dinput::DInputResponse::FuncSettings {
+                raw: [0x00, 0x00, 0x00, 0x0F, 0x00, 0x01, 0x02, 0x11, 0x01, 0x00],
+            })
+        );
+
+        let mut rand_ack = [0u8; RESPONSE_LEN];
+        rand_ack[0] = 0x04;
+        rand_ack[1] = 0xFF;
+        rand_ack[2] = 0xF0;
+        rand_ack[3] = 80;
+        rand_ack[4] = 2;
+        rand_ack[5..8].copy_from_slice(&[0x12, 0x34, 1]);
+        assert_eq!(
+            dinput::parse_response(&rand_ack),
+            Some(dinput::DInputResponse::ReadRandomAck {
+                rand_id: 0x1234,
+                slot_idx: 1,
+            })
+        );
+
+        let mut save_ack = [0u8; RESPONSE_LEN];
+        save_ack[0] = 0x04;
+        save_ack[1] = 0xFF;
+        save_ack[2] = 0xF0;
+        save_ack[3] = 80;
+        save_ack[4] = 3;
+        save_ack[5] = 1;
+        assert_eq!(
+            dinput::parse_response(&save_ack),
+            Some(dinput::DInputResponse::SaveFlashAck { ok: true })
+        );
+
+        let mut switch_ack = [0u8; RESPONSE_LEN];
+        switch_ack[0] = 0x04;
+        switch_ack[1] = 0xFF;
+        switch_ack[2] = 0xF0;
+        switch_ack[3] = 80;
+        switch_ack[4] = 5;
+        switch_ack[5] = 0;
+        assert_eq!(
+            dinput::parse_response(&switch_ack),
+            Some(dinput::DInputResponse::SwitchConfigAck { ok: true })
+        );
+
+        // Idle sensor reports (buf[1] == 0xFE) must never be misread as 0x50 replies.
+        let mut idle = [0u8; RESPONSE_LEN];
+        idle[0] = 0x04;
+        idle[1] = 0xFE;
+        idle[2] = 0x66;
+        idle[3] = 80;
+        idle[4] = 6;
+        idle[15] = 0;
+        assert_eq!(dinput::parse_response(&idle), None);
+    }
+
+    #[test]
+    fn dinput_write_acks_use_0xea_and_0xe7_with_1_based_chunk_index() {
+        // Live StartWriteConfigAck captured from Vader 4 Pro FW 6.9.3.3.
+        let mut start_cfg = [0u8; RESPONSE_LEN];
+        start_cfg[..16].copy_from_slice(&[
+            0x04, 0xFF, 0xF0, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xEA,
+        ]);
+        assert_eq!(
+            dinput::parse_response(&start_cfg),
+            Some(dinput::DInputResponse::StartWriteConfigAck)
+        );
+
+        // Live WriteConfigChunkAck for chunk 0 (1-based pkg_idx = 1).
+        let mut cfg_ack0 = [0u8; RESPONSE_LEN];
+        cfg_ack0[..16].copy_from_slice(&[
+            0x04, 0xFF, 0xF0, 0x01, 0x0A, 0x01, 0x03, 0x54, 0x20, 0x04, 0x28, 0xA0, 0x00, 0x00,
+            0xFF, 0xEA,
+        ]);
+        assert_eq!(
+            dinput::parse_response(&cfg_ack0),
+            Some(dinput::DInputResponse::WriteConfigChunkAck { pkg_idx: 1 })
+        );
+
+        // WriteConfigChunkAck for chunk 79 (buf[3] = 80 = 0x50).
+        let mut cfg_ack79 = [0u8; RESPONSE_LEN];
+        cfg_ack79[0] = 0x04;
+        cfg_ack79[1] = 0xFF;
+        cfg_ack79[2] = 0xF0;
+        cfg_ack79[3] = 80;
+        cfg_ack79[4] = 0x0A;
+        cfg_ack79[15] = 0xEA;
+        assert_eq!(
+            dinput::parse_response(&cfg_ack79),
+            Some(dinput::DInputResponse::WriteConfigChunkAck { pkg_idx: 80 })
+        );
+
+        // LED start and chunk ACKs (0xE7 = 231).
+        let mut start_led = [0u8; RESPONSE_LEN];
+        start_led[0] = 0x04;
+        start_led[1] = 0xFF;
+        start_led[2] = 0xF0;
+        start_led[3] = 0xFF;
+        start_led[4] = 0xFF;
+        start_led[15] = 0xE7;
+        assert_eq!(
+            dinput::parse_response(&start_led),
+            Some(dinput::DInputResponse::StartWriteLedAck)
+        );
+
+        let mut led_ack0 = [0u8; RESPONSE_LEN];
+        led_ack0[0] = 0x04;
+        led_ack0[1] = 0xFF;
+        led_ack0[2] = 0xF0;
+        led_ack0[3] = 0x01;
+        led_ack0[4] = 0x0A;
+        led_ack0[15] = 0xE7;
+        assert_eq!(
+            dinput::parse_response(&led_ack0),
+            Some(dinput::DInputResponse::WriteLedChunkAck { pkg_idx: 1 })
         );
     }
 

@@ -18,6 +18,7 @@ use crate::protocol::{
 use crate::{Error, Result};
 
 const READ_TIMEOUT_MS: i32 = 100;
+const READ_ATTEMPTS: usize = 3;
 const QUERY_TIMEOUT: Duration = Duration::from_millis(1200);
 const TRANSFER_TIMEOUT: Duration = Duration::from_millis(3000);
 const CHUNK_ACK_TIMEOUT: Duration = Duration::from_millis(400);
@@ -202,7 +203,18 @@ struct DInputHidTransport {
 
 impl DInputHidTransport {
 
+    fn drain_input(&self) {
+        let mut buf = [0u8; RESPONSE_LEN];
+        for _ in 0..128 {
+            match self.device.read_timeout(&mut buf, 0) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+
     fn query_device_metadata(&mut self) {
+        self.drain_input();
         if self.send_safe(&dinput::cmd_gamepad_info()).is_ok() {
             let deadline = Instant::now() + QUERY_TIMEOUT;
             while Instant::now() < deadline {
@@ -241,9 +253,18 @@ impl DInputHidTransport {
 
     fn send_safe(&self, packet: &[u8]) -> Result<()> {
         frame::validate_safe_command(packet)?;
+        // Flydigi DInput vendor HID interface (Report ID 0x05) declares a 32-byte Output
+        // Report; short commands (4-5 B) are silently ignored unless zero-padded.
+        let mut padded = [0u8; RESPONSE_LEN];
+        let to_write = if packet.len() < RESPONSE_LEN {
+            padded[..packet.len()].copy_from_slice(packet);
+            &padded[..]
+        } else {
+            packet
+        };
         let written = self
             .device
-            .write(packet)
+            .write(to_write)
             .map_err(|e| Error::Transport(e.to_string()))?;
         if written == 0 {
             return Err(Error::Transport("zero bytes written to HID device".into()));
@@ -294,6 +315,67 @@ impl DInputHidTransport {
             "failed writing {label} chunk {pkg_idx}"
         )))
     }
+    fn read_raw_slot_inner(&mut self, slot: Slot) -> Result<RawFlashBlob> {
+        let slot_idx = slot.as_u8() - 1;
+        self.drain_input();
+        self.send_safe(&dinput::cmd_read_config(slot_idx))?;
+
+        let mut cfg_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
+        let deadline = Instant::now() + TRANSFER_TIMEOUT;
+        let mut last_rx = Instant::now();
+        while Instant::now() < deadline {
+            if let Some(dinput::DInputResponse::ConfigChunk { pkg_idx, data }) =
+                self.read_dinput_packet()?
+            {
+                if pkg_idx != 0 && cfg_chunks.is_empty() {
+                    continue;
+                }
+                cfg_chunks.insert(pkg_idx, data);
+                last_rx = Instant::now();
+                if cfg_chunks.len() >= V31_READ_PACKAGES {
+                    break;
+                }
+            } else if cfg_chunks.len() >= V31_WRITE_PACKAGES
+                && last_rx.elapsed() >= Duration::from_millis(250)
+            {
+                break;
+            }
+        }
+        let config_bytes = reassemble_chunks(&cfg_chunks, V31_WRITE_PACKAGES, "config")?;
+
+        if !self.info.capabilities().has_rgb_lighting {
+            return Ok(RawFlashBlob::new(config_bytes));
+        }
+
+        self.send_safe(&dinput::cmd_read_led(slot_idx))?;
+        let mut led_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
+        let led_deadline = Instant::now() + TRANSFER_TIMEOUT;
+        while Instant::now() < led_deadline {
+            if let Some(dinput::DInputResponse::LedChunk { pkg_idx, data }) =
+                self.read_dinput_packet()?
+            {
+                if pkg_idx != 0 && led_chunks.is_empty() {
+                    continue;
+                }
+                led_chunks.insert(pkg_idx, data);
+                if led_chunks.len() >= NEW_LED_PACKAGES {
+                    break;
+                }
+            }
+        }
+
+        if led_chunks.len() >= NEW_LED_PACKAGES {
+            let led_bytes = reassemble_chunks(&led_chunks, NEW_LED_PACKAGES, "LED")?;
+            Ok(RawFlashBlob::with_led(config_bytes, led_bytes))
+        } else if led_chunks.is_empty() {
+            Ok(RawFlashBlob::new(config_bytes))
+        } else {
+            Err(Error::Protocol(format!(
+                "incomplete LED transfer: received {} of {NEW_LED_PACKAGES} chunks",
+                led_chunks.len()
+            )))
+        }
+    }
 }
 
 fn has_xinput_controller(api: &HidApi) -> bool {
@@ -334,53 +416,14 @@ impl ControllerTransport for DInputHidTransport {
     }
 
     fn read_raw_slot(&mut self, slot: Slot) -> Result<RawFlashBlob> {
-        let slot_idx = slot.as_u8() - 1;
-        self.send_safe(&dinput::cmd_read_config(slot_idx))?;
-
-        let mut cfg_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
-        let deadline = Instant::now() + TRANSFER_TIMEOUT;
-        let mut last_rx = Instant::now();
-        while Instant::now() < deadline {
-            if let Some(dinput::DInputResponse::ConfigChunk { pkg_idx, data }) =
-                self.read_dinput_packet()?
-            {
-                cfg_chunks.insert(pkg_idx, data);
-                last_rx = Instant::now();
-                if cfg_chunks.len() >= V31_READ_PACKAGES {
-                    break;
-                }
-            } else if cfg_chunks.len() >= V31_WRITE_PACKAGES
-                && last_rx.elapsed() >= Duration::from_millis(250)
-            {
-                break;
+        let mut last_err = None;
+        for _attempt in 1..=READ_ATTEMPTS {
+            match self.read_raw_slot_inner(slot) {
+                Ok(blob) => return Ok(blob),
+                Err(err) => last_err = Some(err),
             }
         }
-        let config_bytes = reassemble_chunks(&cfg_chunks, V31_WRITE_PACKAGES, "config")?;
-
-        if !self.info.capabilities().has_rgb_lighting {
-            return Ok(RawFlashBlob::new(config_bytes));
-        }
-
-        self.send_safe(&dinput::cmd_read_led(slot_idx))?;
-        let mut led_chunks: BTreeMap<u8, [u8; CHUNK_DATA_LEN]> = BTreeMap::new();
-        let led_deadline = Instant::now() + TRANSFER_TIMEOUT;
-        while Instant::now() < led_deadline {
-            if let Some(dinput::DInputResponse::LedChunk { pkg_idx, data }) =
-                self.read_dinput_packet()?
-            {
-                led_chunks.insert(pkg_idx, data);
-                if led_chunks.len() >= NEW_LED_PACKAGES {
-                    break;
-                }
-            }
-        }
-
-        if led_chunks.len() >= NEW_LED_PACKAGES {
-            let led_bytes = reassemble_chunks(&led_chunks, NEW_LED_PACKAGES, "LED")?;
-            Ok(RawFlashBlob::with_led(config_bytes, led_bytes))
-        } else {
-            Ok(RawFlashBlob::new(config_bytes))
-        }
+        Err(last_err.unwrap_or_else(|| Error::Transport(format!("failed reading {slot}"))))
     }
 
     fn write_raw_slot(&mut self, slot: Slot, blob: &RawFlashBlob) -> Result<()> {
@@ -398,6 +441,7 @@ impl ControllerTransport for DInputHidTransport {
         };
         let pkg_count = (write_len / CHUNK_DATA_LEN) as u8;
         let slot_idx = slot.as_u8() - 1;
+        self.drain_input();
         self.send_safe(&dinput::cmd_start_write_config(pkg_count, slot_idx))?;
         self.await_ack(QUERY_TIMEOUT, |r| {
             matches!(r, dinput::DInputResponse::StartWriteConfigAck)
@@ -422,6 +466,7 @@ impl ControllerTransport for DInputHidTransport {
         if self.info.capabilities().has_rgb_lighting {
             if let Some(led) = &blob.led_bytes {
                 if led.len() == NEW_LED_LEN {
+                    self.drain_input();
                     self.send_safe(&dinput::cmd_start_write_led(
                         slot_idx,
                         NEW_LED_PACKAGES as u8,
@@ -450,6 +495,7 @@ impl ControllerTransport for DInputHidTransport {
 
     fn save_flash(&mut self) -> Result<()> {
         let slot_idx = self.last_written_slot.as_u8() - 1;
+        self.drain_input();
         self.send_safe(&dinput::cmd_read_random_info(slot_idx))?;
 
         let mut rand_id: Option<u16> = None;
@@ -487,6 +533,7 @@ impl ControllerTransport for DInputHidTransport {
 
     fn set_active_slot(&mut self, slot: Slot) -> Result<()> {
         let slot_idx = slot.as_u8() - 1;
+        self.drain_input();
         self.send_safe(&dinput::cmd_switch_config(slot_idx))?;
         let deadline = Instant::now() + QUERY_TIMEOUT;
         while Instant::now() < deadline {
@@ -509,6 +556,7 @@ impl ControllerTransport for DInputHidTransport {
     }
 
     fn read_global_settings(&mut self) -> Result<Option<GlobalSettings>> {
+        self.drain_input();
         self.send_safe(&dinput::cmd_get_func_config())?;
         let deadline = Instant::now() + QUERY_TIMEOUT;
         while Instant::now() < deadline {
