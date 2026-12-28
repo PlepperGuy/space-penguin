@@ -10,9 +10,10 @@ use std::sync::mpsc::{self, Receiver};
 use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
 use space_penguin_core::model::{
     ButtonAction, ButtonMapping, CircularityMode, ConnectionMode, ControllerCapabilities,
-    ControllerModel, DeviceInfo, ForceFeedback, GyroActivation, GyroOutputMode, LedMode,
-    LiveTriggerEffect, MacroDefinition, MacroStep, MacroTriggerMode, MouseButton, PhysicalButton,
-    Profile, RgbColor, Slot, TriggerConfig, TriggerSide, TurboConfig, TurboMode,
+    ControllerModel, DEFAULT_MACRO_LOOP_INTERVAL, DeviceInfo, ForceFeedback, GyroActivation,
+    GyroOutputMode, LedMode, LiveTriggerEffect, MacroDefinition, MacroStep, MacroTriggerMode,
+    MouseButton, PhysicalButton, Profile, RgbColor, Slot, TriggerConfig, TriggerSide, TurboConfig,
+    TurboMode,
 };
 use space_penguin_core::profile::{load_from_path, save_to_path};
 use space_penguin_core::protocol::codec::{MAX_MACRO_ACTIONS, ProfileCodec, FlydigiCodec};
@@ -1817,6 +1818,7 @@ impl SpacePenguinApp {
                     id: next_id,
                     name: format!("Macro {next_id}"),
                     trigger_mode: MacroTriggerMode::Once,
+                    loop_interval: DEFAULT_MACRO_LOOP_INTERVAL,
                     steps: vec![
                         MacroStep::Press {
                             button: PhysicalButton::A,
@@ -1837,7 +1839,9 @@ impl SpacePenguinApp {
                 ui.horizontal_wrapped(|ui| {
                     theme::badge(ui, &format!("Macro #{}", def.id), theme::PRIMARY);
                     ui.label("Name:");
-                    ui.text_edit_singleline(&mut def.name);
+                    ui.text_edit_singleline(&mut def.name).on_hover_text(
+                        "Saved in local TOML/JSON files only; onboard flash always decodes as Macro 1..5",
+                    );
                     for (mode, label) in [
                         (MacroTriggerMode::Once, "Once"),
                         (MacroTriggerMode::HoldLoop, "Hold Loop"),
@@ -1853,6 +1857,72 @@ impl SpacePenguinApp {
                         }
                     });
                 });
+
+                if !self.caps.v30_layout {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Loop Interval (MacroRepeat):");
+                        ui.add(egui::DragValue::new(&mut def.loop_interval).range(0..=254))
+                            .on_hover_text(
+                                "Stored in V3.1 onboard flash at byte 820 (MacroRepeat / cycleInterval) in 10 ms units for Hold Loop and Toggle Loop modes.",
+                            );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "× 10 ms = {} ms (0–254, default 3 = 30 ms)",
+                                u32::from(def.loop_interval) * 10
+                            ))
+                            .size(11.5)
+                            .color(theme::TEXT_MUTED),
+                        );
+                    });
+                }
+
+                let trailing_ms = def.trailing_wait_ms();
+                if trailing_ms > 0 {
+                    let last_btn = def.steps.iter().rev().find_map(|s| match s {
+                        MacroStep::Press { button } | MacroStep::Release { button } => {
+                            Some(*button)
+                        }
+                        MacroStep::WaitMs { .. } => None,
+                    });
+                    ui.add_space(4.0);
+                    egui::Frame::none()
+                        .fill(Color32::from_rgb(56, 40, 14))
+                        .stroke(Stroke::new(1.0_f32, theme::WARNING))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(Margin::symmetric(10.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.colored_label(
+                                Color32::from_rgb(255, 215, 130),
+                                format!(
+                                    "Trailing Wait ({trailing_ms} ms) is not saved to onboard flash (only waits before a Press/Release action are stored)."
+                                ),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(btn) = last_btn {
+                                    if ui
+                                        .small_button(format!("Append trailing Release ({btn:?})"))
+                                        .clicked()
+                                    {
+                                        def.steps.push(MacroStep::Release { button: btn });
+                                    }
+                                }
+                                if ui.small_button("Move Wait to start").clicked() {
+                                    let split = def
+                                        .steps
+                                        .iter()
+                                        .rposition(|s| !matches!(s, MacroStep::WaitMs { .. }))
+                                        .map_or(0, |i| i + 1);
+                                    if split > 0 && split < def.steps.len() {
+                                        let tail = def.steps.split_off(split);
+                                        let mut reordered = tail;
+                                        reordered.append(&mut def.steps);
+                                        def.steps = reordered;
+                                    }
+                                }
+                            });
+                        });
+                }
 
                 ui.add_space(6.0);
                 let mut remove_step: Option<usize> = None;
